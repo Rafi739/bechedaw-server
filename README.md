@@ -62,7 +62,7 @@ npm run typecheck  Run TypeScript without emitting
 
 - `src/config`: validated environment and shared MongoDB connection
 - `src/middlewares`: centralized 404 and error handling
-- `src/modules`: feature modules; health endpoint is the initial module
+- `src/modules`: feature modules for health, auth, category, and listing foundations
 - `src/routes`: API route composition under `/api`
 - `src/types`: shared API types
 - `src/utils`: shared HTTP errors
@@ -76,6 +76,12 @@ New users receive the `buyer` role by default. The `role` field is not accepted 
 Auth cookies use the `Secure` attribute in production and remain compatible with local HTTP development. Configure `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and `CORS_ORIGINS` for each environment. The auth instance is initialized on the first auth request and reuses the shared database connection; server startup still requires a successful MongoDB connection.
 
 Marketplace modules, role-management workflows, payments, and AI integrations are intentionally out of scope for this foundation.
+
+## Category and listing foundations
+
+The category and listing modules define MongoDB document types, strict Zod create/update schemas, and collection-injected repositories. They use only the `categories` and `listings` collections and do not add API routes or controllers. Their repositories expose explicit index-creation methods; index initialization or migration must complete successfully before enabling category or listing writes, especially because the slug indexes enforce uniqueness. Index creation is not performed on each repository operation, and importing the modules does not connect to MongoDB.
+
+The public listing creation schema does not accept `sellerId`. Future listing controllers must derive it from the verified Better Auth session (`request.auth.user.id`) when constructing trusted repository input, never from request bodies or query parameters. Listing updates cannot change `sellerId`.
 
 ## Production checks
 
