@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { ObjectId } from "mongodb";
+import { MongoServerError, ObjectId } from "mongodb";
 import { test } from "node:test";
 import { HttpError } from "../../utils/http-error.js";
 import type { AuthSession } from "../auth/auth.types.js";
@@ -219,6 +219,75 @@ test("submission derives userId from the authenticated applicant", async () => {
   assert.equal(application?.userId, applicantId);
   assert.equal(application?.status, "pending");
   assert.equal(harness.indexCalls, 1);
+});
+
+test("only buyers may submit and duplicate pending applications return conflict", async () => {
+  const harness = makeHarness([]);
+  await assert.rejects(
+    harness.service.submit(createSession(applicantId, "seller"), validSubmission),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 403,
+  );
+  await assert.rejects(
+    harness.service.submit(createSession(applicantId, "admin"), validSubmission),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 403,
+  );
+
+  harness.repository.create = async () => {
+    throw new MongoServerError({
+      message: "duplicate pending application",
+      code: 11000,
+      keyPattern: { userId: 1 },
+    });
+  };
+  await assert.rejects(
+    harness.service.submit(createSession(applicantId, "buyer"), validSubmission),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 409,
+  );
+});
+
+test("applicants see only their own history and admins default to the pending queue", async () => {
+  const ownApplication = makeRecord();
+  const otherApplication = makeRecord({
+    userId: "another-buyer-id",
+    status: "approved",
+  });
+  const harness = makeHarness([ownApplication, otherApplication]);
+
+  const mine = await harness.service.mine(createSession(applicantId, "seller"));
+  assert.deepEqual(mine.map((application) => application.userId), [applicantId]);
+
+  const pending = await harness.service.list({}, adminReviewer());
+  assert.deepEqual(
+    pending.items.map((application) => application._id),
+    [ownApplication._id],
+  );
+  assert.equal(pending.totalPages, 1);
+  const approved = await harness.service.list(
+    { status: "approved" },
+    adminReviewer(),
+  );
+  assert.deepEqual(
+    approved.items.map((application) => application._id),
+    [otherApplication._id],
+  );
+  assert.equal((await harness.service.getById(
+    ownApplication._id.toHexString(),
+    adminReviewer(),
+  ))._id.toHexString(), ownApplication._id.toHexString());
+
+  await assert.rejects(
+    harness.service.list({}, createSession(applicantId, "buyer")),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 403,
+  );
+  await assert.rejects(
+    harness.service.getById("invalid-id", adminReviewer()),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 400,
+  );
 });
 
 test("failed index initialization blocks writes and can be retried", async () => {

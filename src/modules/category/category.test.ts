@@ -3,6 +3,7 @@ import { ObjectId } from "mongodb";
 import type {
   CreateIndexesOptions,
   Filter,
+  FindOptions,
   IndexSpecification,
   OptionalUnlessRequiredId,
   UpdateFilter,
@@ -55,6 +56,8 @@ test("category repository stores timestamps, queries by slug, and creates indexe
   const insertedId = new ObjectId();
   let insertedDocument: OptionalUnlessRequiredId<Category> | undefined;
   let lastFilter: Filter<Category> | undefined;
+  let lastListFilter: Filter<Category> | undefined;
+  let lastListOptions: FindOptions | undefined;
   let lastUpdateFilter: Filter<Category> | undefined;
   let lastUpdate: UpdateFilter<Category> | undefined;
   let matchedCount = 1;
@@ -72,6 +75,14 @@ test("category repository stores timestamps, queries by slug, and creates indexe
       lastFilter = filter;
       return null;
     },
+    find(filter, options) {
+      lastListFilter = filter;
+      lastListOptions = options;
+      return { async toArray() { return []; } };
+    },
+    async deleteOne() {
+      return { deletedCount: 1 };
+    },
     async updateOne(filter, update) {
       lastUpdateFilter = filter;
       lastUpdate = update;
@@ -82,7 +93,13 @@ test("category repository stores timestamps, queries by slug, and creates indexe
       return options?.name ?? "unnamed-index";
     },
   };
-  const repository = createCategoryRepository(collection);
+  let referenceFilter: { categoryId: ObjectId } | undefined;
+  const repository = createCategoryRepository(collection, {
+    async countDocuments(filter) {
+      referenceFilter = filter;
+      return 0;
+    },
+  });
 
   const createdId = await repository.create(
     categoryCreateSchema.parse({ name: "Cameras", slug: "cameras" }),
@@ -95,6 +112,12 @@ test("category repository stores timestamps, queries by slug, and creates indexe
 
   await repository.findBySlug("cameras");
   assert.deepEqual(lastFilter, { slug: "cameras" });
+  assert.deepEqual(await repository.listActive(25), []);
+  assert.deepEqual(lastListFilter, { isActive: true });
+  assert.deepEqual(lastListOptions, { sort: { name: 1, _id: 1 }, limit: 25 });
+  assert.equal(await repository.hasListings(insertedId), false);
+  assert.deepEqual(referenceFilter, { categoryId: insertedId });
+  assert.equal(await repository.deleteById(insertedId), true);
 
   const wasUpdated = await repository.updateById(
     insertedId,

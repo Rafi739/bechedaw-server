@@ -1,6 +1,7 @@
 import type {
   CreateIndexesOptions,
   Filter,
+  FindOptions,
   IndexSpecification,
   ObjectId,
   OptionalUnlessRequiredId,
@@ -17,6 +18,11 @@ export interface CategoryCollectionPort {
     document: OptionalUnlessRequiredId<Category>,
   ): Promise<{ insertedId: ObjectId }>;
   findOne(filter: Filter<Category>): Promise<CategoryRecord | null>;
+  find(
+    filter: Filter<Category>,
+    options?: FindOptions,
+  ): { toArray(): Promise<CategoryRecord[]> };
+  deleteOne(filter: Filter<Category>): Promise<{ deletedCount: number }>;
   updateOne(
     filter: Filter<Category>,
     update: UpdateFilter<Category>,
@@ -25,6 +31,10 @@ export interface CategoryCollectionPort {
     index: IndexSpecification,
     options?: CreateIndexesOptions,
   ): Promise<string>;
+}
+
+export interface ListingCategoryReferenceCollectionPort {
+  countDocuments(filter: { categoryId: ObjectId }): Promise<number>;
 }
 
 const categoryIndexes = [
@@ -41,7 +51,10 @@ const categoryIndexes = [
   options: CreateIndexesOptions;
 }[];
 
-export function createCategoryRepository(collection: CategoryCollectionPort) {
+export function createCategoryRepository(
+  collection: CategoryCollectionPort,
+  listings: ListingCategoryReferenceCollectionPort,
+) {
   return {
     async create(input: CategoryCreateInput): Promise<ObjectId> {
       const now = new Date();
@@ -60,6 +73,16 @@ export function createCategoryRepository(collection: CategoryCollectionPort) {
 
     findBySlug(slug: string): Promise<CategoryRecord | null> {
       return collection.findOne({ slug });
+    },
+
+    listActive(limit: number): Promise<CategoryRecord[]> {
+      return collection
+        .find({ isActive: true }, { sort: { name: 1, _id: 1 }, limit })
+        .toArray();
+    },
+
+    async hasListings(id: ObjectId): Promise<boolean> {
+      return (await listings.countDocuments({ categoryId: id })) > 0;
     },
 
     async updateById(
@@ -83,6 +106,11 @@ export function createCategoryRepository(collection: CategoryCollectionPort) {
       return result.matchedCount > 0;
     },
 
+    async deleteById(id: ObjectId): Promise<boolean> {
+      const result = await collection.deleteOne({ _id: id });
+      return result.deletedCount > 0;
+    },
+
     async ensureIndexes(): Promise<void> {
       for (const { index, options } of categoryIndexes) {
         await collection.createIndex(index, options);
@@ -95,5 +123,8 @@ export async function getCategoryRepository() {
   const { getDatabase } = await import("../../config/database.js");
   const database = await getDatabase();
 
-  return createCategoryRepository(database.collection<Category>("categories"));
+  return createCategoryRepository(
+    database.collection<Category>("categories"),
+    database.collection<{ categoryId: ObjectId }>("listings"),
+  );
 }

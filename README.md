@@ -84,7 +84,39 @@ AI integrations are intentionally out of scope for this foundation.
 
 ## Category and listing modules
 
-The category module defines its MongoDB document type, strict Zod schemas, and an injectable repository. It uses the existing `categories` collection and does not expose category routes yet.
+The category API uses the existing `categories` collection and exposes:
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| `GET` | `/api/categories` | Public; active categories only |
+| `POST` | `/api/categories` | Authenticated admin |
+| `PATCH` | `/api/categories/:id` | Authenticated admin |
+| `DELETE` | `/api/categories/:id` | Authenticated admin |
+
+`GET /api/categories` accepts an optional `limit` from 1 to 100 (default 50) and returns `{ "items": [...] }`, sorted by category name. Category writes use strict Zod input schemas; create accepts `name`, `slug`, optional `description`/`imageUrl`, and optional `isActive`, while patch accepts a non-empty subset. Duplicate slugs return 409. Deletion returns 409 while any listing references the category; invalid IDs return 400 and missing categories return 404.
+
+Example admin request and response:
+
+```http
+POST /api/categories
+Content-Type: application/json
+
+{"name":"Cameras","slug":"cameras","description":"Cameras and accessories"}
+```
+
+```json
+{
+  "item": {
+    "_id": "64b64c2f0f7a4f2c8a9b1234",
+    "name": "Cameras",
+    "slug": "cameras",
+    "description": "Cameras and accessories",
+    "isActive": true,
+    "createdAt": "2026-01-02T03:04:05.000Z",
+    "updatedAt": "2026-01-02T03:04:05.000Z"
+  }
+}
+```
 
 The listing module provides typed schemas and a repository for the existing `listings` collection, plus these API routes:
 
@@ -238,11 +270,45 @@ Review creation inserts the review and updates the listing's `averageRating` and
 
 ## Seller application workflow
 
-The seller application module uses the `sellerApplications` collection and Better Auth's existing singular `user` collection. Public submission data cannot set `userId`, status, or review fields; submission services take the applicant ID from the authenticated session. Future controllers must pass `request.auth` from the verified Better Auth session; the service derives identity and role from `request.auth.user`. Only admins may review applications, and an applicant cannot review their own application.
+The seller application module uses the `sellerApplications` collection and Better Auth's existing singular `user` collection. Its API is:
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| `POST` | `/api/seller-applications` | Authenticated buyers |
+| `GET` | `/api/seller-applications/mine` | Authenticated applicant |
+| `GET` | `/api/admin/seller-applications` | Authenticated admins |
+| `GET` | `/api/admin/seller-applications/:id` | Authenticated admins |
+| `PATCH` | `/api/admin/seller-applications/:id/approve` | Authenticated admins |
+| `PATCH` | `/api/admin/seller-applications/:id/reject` | Authenticated admins |
+
+Submission accepts only the applicant's `fullName`, `phone`, `address`, and `reason`; the verified session supplies `userId`, and clients cannot set status or review fields. The service rejects non-buyers and duplicate pending applications. `GET /mine` returns the authenticated user's application history, including after approval changes their role to seller. Admin listing supports `page` (default 1, maximum 1,000,000), `pageSize` (default 20, maximum 100), and optional `status` (`pending`, `approved`, or `rejected`); it defaults to the pending queue. List responses include `items` and pagination metadata.
+
+Example submission:
+
+```json
+{
+  "fullName": "Ayesha Rahman",
+  "phone": "+880 1712-345678",
+  "address": "12 Example Road, Dhaka",
+  "reason": "I want to offer quality products to customers in my community."
+}
+```
+
+Successful submission responds with `{ "id": "<application-id>" }`. `GET /api/seller-applications/mine` returns `{ "items": [...] }` for the verified session user; admins receive paginated `{ "items": [...], "pagination": { "page", "pageSize", "totalItems", "totalPages" } }`.
+
+Approval takes no body. Rejection requires a strict JSON body with a meaningful `rejectionReason`:
+
+```json
+{
+  "rejectionReason": "The application does not include enough sourcing information."
+}
+```
+
+Only admins may review applications, and applicants cannot review their own application.
 
 Approval updates the pending application and the applicant's Better Auth `role` to `seller` in one MongoDB transaction. Rejection records the admin, review time, and required reason. The status update is conditional on the application still being pending, while a partial unique index allows only one pending application per user and permits resubmission after rejection. The service initializes indexes once before its first write or review operation; a failed index build prevents that operation and can be retried. Indexes are not created on every repository operation.
 
-The workflow requires MongoDB transaction support, such as a replica set or sharded cluster. It does not fall back to non-transactional writes; unsupported transactions fail rather than report a partial or atomic success. This foundation adds no API routes or controllers.
+The workflow requires MongoDB transaction support, such as a replica set or sharded cluster. It does not fall back to non-transactional writes; unsupported transactions fail rather than report a partial or atomic success. Route tests exercise authentication, authorization, ownership context, validation, duplicate handling, and safe errors; live transaction behavior still requires replica-set integration testing.
 
 ## Production checks
 

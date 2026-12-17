@@ -26,5 +26,10 @@ export const categoryUpdateSchema = categoryFieldsSchema
     "at least one category field must be provided",
   );
 
+export const categoryListQuerySchema = z.strictObject({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
 export type CategoryCreateInput = z.output<typeof categoryCreateSchema>;
 export type CategoryUpdateInput = z.output<typeof categoryUpdateSchema>;
+export type CategoryListQueryInput = z.output<typeof categoryListQuerySchema>;

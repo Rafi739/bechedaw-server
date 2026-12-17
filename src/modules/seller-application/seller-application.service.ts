@@ -7,7 +7,10 @@ import {
 import type { AuthSession } from "../auth/auth.types.js";
 import { isUserRole } from "../auth/roles.js";
 import { HttpError } from "../../utils/http-error.js";
-import type { SellerApplication } from "./seller-application.model.js";
+import type {
+  SellerApplication,
+  SellerApplicationRecord,
+} from "./seller-application.model.js";
 import {
   createSellerApplicationRepository,
   type SellerApplicationRepository,
@@ -18,12 +21,16 @@ import {
   BETTER_AUTH_USER_COLLECTION,
   type SellerRoleRepository,
 } from "./seller-role.repository.js";
+import { mongoObjectIdSchema } from "../shared/validation.js";
 import {
   sellerApplicationApprovalSchema,
+  sellerApplicationListSchema,
   sellerApplicationRejectionSchema,
   sellerApplicationRepositoryCreateSchema,
   sellerApplicationSubmissionSchema,
 } from "./seller-application.validation.js";
+import type { SellerApplicationListInput } from "./seller-application.validation.js";
+import type { SellerApplicationPage } from "./seller-application.repository.js";
 
 type ReviewApplicationRepository = Pick<
   SellerApplicationRepository,
@@ -52,6 +59,23 @@ function assertReviewer(
     !isUserRole(reviewer.user.role) ||
     reviewer.user.role !== "admin"
   ) {
+    throw new HttpError(403, "Insufficient permissions");
+  }
+}
+
+function assertAuthenticated(
+  applicant: AuthSession | null | undefined,
+): asserts applicant is AuthSession {
+  if (!applicant || !applicant.user.id.trim()) {
+    throw new HttpError(401, "Authentication required");
+  }
+}
+
+function assertBuyer(
+  applicant: AuthSession | null | undefined,
+): asserts applicant is AuthSession {
+  assertAuthenticated(applicant);
+  if (!isUserRole(applicant.user.role) || applicant.user.role !== "buyer") {
     throw new HttpError(403, "Insufficient permissions");
   }
 }
@@ -163,9 +187,7 @@ export function createSellerApplicationService(
       applicant: AuthSession | null | undefined,
       input: unknown,
     ): Promise<ObjectId> {
-      if (!applicant || !applicant.user.id.trim()) {
-        throw new HttpError(401, "Authentication required");
-      }
+      assertBuyer(applicant);
 
       const submission = sellerApplicationSubmissionSchema.safeParse(input);
       if (!submission.success) {
@@ -194,6 +216,55 @@ export function createSellerApplicationService(
 
         throw error;
       }
+    },
+
+    async mine(
+      applicant: AuthSession | null | undefined,
+    ): Promise<SellerApplicationRecord[]> {
+      assertAuthenticated(applicant);
+      await ensureIndexesInitialized();
+      return repository.findByUserId(applicant.user.id);
+    },
+
+    async list(
+      input: unknown,
+      admin: AuthSession | null | undefined,
+    ): Promise<SellerApplicationPage & { totalPages: number }> {
+      assertReviewer(admin);
+      const query = sellerApplicationListSchema.safeParse(input);
+      if (!query.success) {
+        invalidInput("Invalid seller application query");
+      }
+
+      await ensureIndexesInitialized();
+      const listInput: SellerApplicationListInput = {
+        ...query.data,
+        status: query.data.status ?? "pending",
+      };
+      const page = await repository.list(listInput);
+      return {
+        ...page,
+        totalPages: Math.ceil(page.totalItems / page.pageSize),
+      };
+    },
+
+    async getById(
+      id: unknown,
+      admin: AuthSession | null | undefined,
+    ): Promise<SellerApplicationRecord> {
+      assertReviewer(admin);
+      const parsedId = mongoObjectIdSchema.safeParse(id);
+      if (!parsedId.success) {
+        throw new HttpError(400, "Invalid seller application ID");
+      }
+
+      await ensureIndexesInitialized();
+      const application = await repository.findById(parsedId.data);
+      if (!application) {
+        throw new HttpError(404, "Seller application not found");
+      }
+
+      return application;
     },
 
     async approve(
@@ -234,6 +305,10 @@ export function createSellerApplicationService(
     },
   };
 }
+
+export type SellerApplicationService = ReturnType<
+  typeof createSellerApplicationService
+>;
 
 export function createMongoSellerApplicationTransactionRunner(
   client: MongoClient,
@@ -279,10 +354,6 @@ export function createMongoSellerApplicationTransactionRunner(
     }
   };
 }
-
-type SellerApplicationService = ReturnType<
-  typeof createSellerApplicationService
->;
 
 let sellerApplicationServicePromise:
   | Promise<SellerApplicationService>

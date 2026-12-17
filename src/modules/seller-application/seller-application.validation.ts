@@ -53,18 +53,24 @@ const applicationIdSchema = z.strictObject({
   applicationId: mongoObjectIdSchema,
 });
 
+const rejectionReasonSchema = z
+  .string()
+  .trim()
+  .min(20, "rejectionReason must contain at least 20 characters")
+  .max(1000, "rejectionReason must be at most 1000 characters");
+
 export const sellerApplicationApprovalSchema = applicationIdSchema;
+export const sellerApplicationApprovalBodySchema = z.strictObject({});
 
 export const sellerApplicationRejectionSchema = applicationIdSchema.extend({
-  rejectionReason: z
-    .string()
-    .trim()
-    .min(20, "rejectionReason must contain at least 20 characters")
-    .max(1000, "rejectionReason must be at most 1000 characters"),
+  rejectionReason: rejectionReasonSchema,
+});
+export const sellerApplicationRejectionBodySchema = z.strictObject({
+  rejectionReason: rejectionReasonSchema,
 });
 
 export const sellerApplicationListSchema = z.strictObject({
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   status: z.enum(SELLER_APPLICATION_STATUSES).optional(),
 });
