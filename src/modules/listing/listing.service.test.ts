@@ -110,6 +110,15 @@ function createRepository(
     async deleteOwnedById() {
       return false;
     },
+    async reserveForOrder() {
+      return false;
+    },
+    async releaseOrderReservation() {
+      return false;
+    },
+    async sellReservedListing() {
+      return false;
+    },
     async reviewDraftById() {
       return false;
     },

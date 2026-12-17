@@ -56,13 +56,14 @@ npm run build      Compile TypeScript to dist/
 npm start          Run the compiled server
 npm run lint       Run ESLint
 npm run typecheck  Run TypeScript without emitting
+npm test           Run database-free tests
 ```
 
 ## Architecture
 
 - `src/config`: validated environment and shared MongoDB connection
 - `src/middlewares`: centralized 404 and error handling
-- `src/modules`: feature modules for health, auth, category, and listing foundations
+- `src/modules`: feature modules for health, auth, category, listing, seller applications, and orders
 - `src/routes`: API route composition under `/api`
 - `src/types`: shared API types
 - `src/utils`: shared HTTP errors
@@ -75,7 +76,7 @@ New users receive the `buyer` role by default. The `role` field is not accepted 
 
 Auth cookies use the `Secure` attribute in production and remain compatible with local HTTP development. Configure `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and `CORS_ORIGINS` for each environment. The auth instance is initialized on the first auth request and reuses the shared database connection; server startup still requires a successful MongoDB connection.
 
-Marketplace modules, role-management workflows, payments, and AI integrations are intentionally out of scope for this foundation.
+Payments and AI integrations are intentionally out of scope for this foundation.
 
 ## Category and listing modules
 
@@ -102,6 +103,27 @@ Seller write routes require the verified Better Auth session and `seller` role. 
 Admin moderation routes require the verified Better Auth session and `admin` role. The queue contains draft listings only and uses the same safe pagination bounds, ordered newest first. Detail lookup is limited to listings awaiting review. Approval transitions `draft` to `active`; rejection transitions `draft` to `rejected` and requires a trimmed reason of 20–1000 characters. Each decision stores the reviewer ID from `request.auth.user.id` and the review timestamp. Only `draft` listings can transition, so sold, archived, active, rejected, or already-reviewed listings cannot be moderated again. The conditional single-document update makes concurrent decisions atomic: only one can match `status: "draft"`; subsequent decisions receive a conflict. No multi-document transaction is needed.
 
 Listing slug uniqueness and text-search/filter indexes are initialized once before the service's first listing API operation; failures prevent the operation and may be retried. Indexes are not created on each repository operation. The category and listing repositories continue to expose explicit index methods for deployment migrations, and importing these modules does not connect to MongoDB.
+
+## Order management
+
+The order module permits one pending order per second-hand listing at a time. Buyers cannot choose the buyer or seller ID, price, quantity, or listing snapshot; the buyer comes from the verified Better Auth session, while seller and snapshot fields are copied from the listing. Quantity is fixed at one.
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| `POST` | `/api/orders` | Authenticated buyers; place an order for an active listing |
+| `GET` | `/api/orders/my` | Authenticated buyers; list their orders |
+| `GET` | `/api/orders/:id` | Authenticated buyer or seller on that order |
+| `GET` | `/api/seller/orders` | Authenticated sellers; list their orders |
+| `PATCH` | `/api/seller/orders/:id/confirm` | Owning seller; confirm a pending order |
+| `PATCH` | `/api/seller/orders/:id/reject` | Owning seller; reject a pending order |
+| `PATCH` | `/api/seller/orders/:id/deliver` | Owning seller; mark a confirmed order delivered |
+| `PATCH` | `/api/orders/:id/cancel` | Owning buyer; cancel a pending order |
+
+Supported transitions are `pending` to `confirmed`, `rejected`, or `cancelled`, and `confirmed` to `delivered`. Rejected, cancelled, and delivered orders are terminal. Repeated and invalid transitions return a conflict. Owners are always derived from the verified session and repository updates also condition on the expected owner and current status.
+
+Order creation reserves an active listing using an atomic conditional listing update and inserts its pending order in the same MongoDB transaction. A reservation remains active but is hidden from public listing reads and blocks seller edits/deletion. Seller confirmation atomically changes the order to `confirmed`, marks the listing `sold`, and clears the reservation. Seller rejection or buyer cancellation atomically changes the order and releases the reservation. Thus a listing is not marked sold before confirmation, and only one buyer can reserve it at a time.
+
+Transactions require MongoDB transaction support, such as a replica set or sharded cluster. Order creation and state changes intentionally have no non-transactional fallback; unsupported deployments fail instead of allowing partially updated order/listing state. Database-free tests use injected repositories and an in-memory transaction harness; they validate application logic but do not prove live MongoDB transaction or concurrency behavior. Order and listing indexes are initialized once before order operations, and index failures block those operations.
 
 ## Seller application workflow
 

@@ -1,4 +1,5 @@
 import type {
+  ClientSession,
   CreateIndexesOptions,
   Filter,
   FindOptions,
@@ -26,7 +27,10 @@ export interface ListingCollectionPort {
   insertOne(
     document: OptionalUnlessRequiredId<Listing>,
   ): Promise<{ insertedId: ObjectId }>;
-  findOne(filter: Filter<Listing>): Promise<ListingRecord | null>;
+  findOne(
+    filter: Filter<Listing>,
+    options?: { session?: ClientSession },
+  ): Promise<ListingRecord | null>;
   find(
     filter: Filter<Listing>,
     options?: FindOptions,
@@ -35,6 +39,7 @@ export interface ListingCollectionPort {
   updateOne(
     filter: Filter<Listing>,
     update: UpdateFilter<Listing>,
+    options?: { session?: ClientSession },
   ): Promise<{ matchedCount: number }>;
   deleteOne(filter: Filter<Listing>): Promise<{ deletedCount: number }>;
   createIndex(
@@ -68,6 +73,9 @@ export interface ListingRepository {
     patch: ListingSellerUpdateInput,
   ): Promise<boolean>;
   deleteOwnedById(id: ObjectId, sellerId: string): Promise<boolean>;
+  reserveForOrder(id: ObjectId, orderId: ObjectId): Promise<boolean>;
+  releaseOrderReservation(id: ObjectId, orderId: ObjectId): Promise<boolean>;
+  sellReservedListing(id: ObjectId, orderId: ObjectId): Promise<boolean>;
   reviewDraftById(
     id: ObjectId,
     update: ListingModerationUpdate,
@@ -145,7 +153,10 @@ function listingUpdates(patch: ListingUpdateInput): Partial<Listing> {
 
 export function createListingRepository(
   collection: ListingCollectionPort,
+  session?: ClientSession,
 ): ListingRepository {
+  const sessionOptions = session ? { session } : undefined;
+
   return {
     async create(input: ListingRepositoryCreateInput): Promise<ObjectId> {
       const now = new Date();
@@ -159,15 +170,22 @@ export function createListingRepository(
     },
 
     findById(id: ObjectId): Promise<ListingRecord | null> {
-      return collection.findOne({ _id: id });
+      return collection.findOne({ _id: id }, sessionOptions);
     },
 
     findBySlug(slug: string): Promise<ListingRecord | null> {
-      return collection.findOne({ slug });
+      return collection.findOne({ slug }, sessionOptions);
     },
 
     findPublicById(id: ObjectId): Promise<ListingRecord | null> {
-      return collection.findOne({ _id: id, status: "active" });
+      return collection.findOne(
+        {
+          _id: id,
+          status: "active",
+          orderReservationId: { $exists: false },
+        },
+        sessionOptions,
+      );
     },
 
     findModerationById(id: ObjectId): Promise<ListingRecord | null> {
@@ -177,6 +195,7 @@ export function createListingRepository(
     async listPublic(input: ListingListQueryInput): Promise<ListingPage> {
       const filter: Filter<Listing> = {
         status: "active",
+        orderReservationId: { $exists: false },
         ...(input.categoryId ? { categoryId: input.categoryId } : {}),
         ...(input.condition ? { condition: input.condition } : {}),
         ...(input.search ? { $text: { $search: input.search } } : {}),
@@ -234,6 +253,7 @@ export function createListingRepository(
       const result = await collection.updateOne(
         { _id: id },
         { $set: listingUpdates(patch) },
+        sessionOptions,
       );
 
       return result.matchedCount > 0;
@@ -247,7 +267,12 @@ export function createListingRepository(
       const updates = listingUpdates(patch);
       updates.status = "draft";
       const result = await collection.updateOne(
-        { _id: id, sellerId, status: { $in: ["draft", "active"] } },
+        {
+          _id: id,
+          sellerId,
+          status: { $in: ["draft", "active"] },
+          orderReservationId: { $exists: false },
+        },
         {
           $set: updates,
           $unset: {
@@ -256,14 +281,64 @@ export function createListingRepository(
             rejectionReason: "",
           },
         },
+        sessionOptions,
       );
 
       return result.matchedCount > 0;
     },
 
     async deleteOwnedById(id: ObjectId, sellerId: string): Promise<boolean> {
-      const result = await collection.deleteOne({ _id: id, sellerId });
+      const result = await collection.deleteOne({
+        _id: id,
+        sellerId,
+        orderReservationId: { $exists: false },
+      });
       return result.deletedCount > 0;
+    },
+
+    async reserveForOrder(id, orderId): Promise<boolean> {
+      const result = await collection.updateOne(
+        {
+          _id: id,
+          status: "active",
+          orderReservationId: { $exists: false },
+        },
+        {
+          $set: {
+            orderReservationId: orderId,
+            updatedAt: new Date(),
+          },
+        },
+        sessionOptions,
+      );
+
+      return result.matchedCount > 0;
+    },
+
+    async releaseOrderReservation(id, orderId): Promise<boolean> {
+      const result = await collection.updateOne(
+        { _id: id, status: "active", orderReservationId: orderId },
+        {
+          $set: { updatedAt: new Date() },
+          $unset: { orderReservationId: "" },
+        },
+        sessionOptions,
+      );
+
+      return result.matchedCount > 0;
+    },
+
+    async sellReservedListing(id, orderId): Promise<boolean> {
+      const result = await collection.updateOne(
+        { _id: id, status: "active", orderReservationId: orderId },
+        {
+          $set: { status: "sold", updatedAt: new Date() },
+          $unset: { orderReservationId: "" },
+        },
+        sessionOptions,
+      );
+
+      return result.matchedCount > 0;
     },
 
     async reviewDraftById(
@@ -284,6 +359,7 @@ export function createListingRepository(
       const result = await collection.updateOne(
         { _id: id, status: "draft" },
         { $set: changes },
+        sessionOptions,
       );
 
       return result.matchedCount > 0;

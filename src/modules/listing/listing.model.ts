@@ -26,6 +26,7 @@ export type Listing = {
   slug: string;
   description: string;
   categoryId: ObjectId;
+  orderReservationId?: ObjectId | undefined;
   price: number;
   condition: ProductCondition;
   images: string[];

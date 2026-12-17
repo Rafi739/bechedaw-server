@@ -224,7 +224,11 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
   assert.deepEqual(lastFilter, { slug: "used-camera" });
 
   await repository.findPublicById(insertedId);
-  assert.deepEqual(lastFilter, { _id: insertedId, status: "active" });
+  assert.deepEqual(lastFilter, {
+    _id: insertedId,
+    status: "active",
+    orderReservationId: { $exists: false },
+  });
 
   await repository.findModerationById(insertedId);
   assert.deepEqual(lastFilter, { _id: insertedId, status: "draft" });
@@ -249,6 +253,7 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
   );
   assert.deepEqual(lastFindFilter, {
     status: "active",
+    orderReservationId: { $exists: false },
     categoryId,
     condition: "good",
     $text: { $search: "camera" },
@@ -327,6 +332,7 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
     _id: insertedId,
     sellerId: "verified-seller-id",
     status: { $in: ["draft", "active"] },
+    orderReservationId: { $exists: false },
   });
   assert.equal(lastUpdate?.$set?.title, "Seller update");
   assert.equal(lastUpdate?.$set?.status, "draft");
@@ -378,12 +384,43 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
   assert.deepEqual(lastDeleteFilter, {
     _id: insertedId,
     sellerId: "verified-seller-id",
+    orderReservationId: { $exists: false },
   });
   deletedCount = 0;
   assert.equal(
     await repository.deleteOwnedById(insertedId, "another-seller-id"),
     false,
   );
+
+  const orderId = new ObjectId();
+  matchedCount = 1;
+  assert.equal(await repository.reserveForOrder(insertedId, orderId), true);
+  assert.deepEqual(lastUpdateFilter, {
+    _id: insertedId,
+    status: "active",
+    orderReservationId: { $exists: false },
+  });
+  assert.equal(lastUpdate?.$set?.orderReservationId, orderId);
+
+  assert.equal(
+    await repository.releaseOrderReservation(insertedId, orderId),
+    true,
+  );
+  assert.deepEqual(lastUpdateFilter, {
+    _id: insertedId,
+    status: "active",
+    orderReservationId: orderId,
+  });
+  assert.deepEqual(lastUpdate?.$unset, { orderReservationId: "" });
+
+  assert.equal(await repository.sellReservedListing(insertedId, orderId), true);
+  assert.equal(lastUpdate?.$set?.status, "sold");
+  assert.ok(lastUpdate?.$set?.updatedAt instanceof Date);
+  assert.deepEqual(Object.keys(lastUpdate?.$set ?? {}).sort(), [
+    "status",
+    "updatedAt",
+  ]);
+  assert.deepEqual(lastUpdate?.$unset, { orderReservationId: "" });
 
   await repository.ensureIndexes();
   assert.deepEqual(indexes, [
