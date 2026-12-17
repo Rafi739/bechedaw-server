@@ -67,7 +67,7 @@ npm test           Run database-free tests
 
 - `src/config`: validated environment and shared MongoDB connection
 - `src/middlewares`: centralized 404 and error handling
-- `src/modules`: feature modules for health, auth, category, listing, seller applications, orders, payments, and reviews
+- `src/modules`: feature modules for health, auth, category, listing, seller applications, orders, payments, reviews, and admin dashboard analytics
 - `src/routes`: API route composition under `/api`
 - `src/types`: shared API types
 - `src/utils`: shared HTTP errors
@@ -107,6 +107,22 @@ Seller write routes require the verified Better Auth session and `seller` role. 
 Admin moderation routes require the verified Better Auth session and `admin` role. The queue contains draft listings only and uses the same safe pagination bounds, ordered newest first. Detail lookup is limited to listings awaiting review. Approval transitions `draft` to `active`; rejection transitions `draft` to `rejected` and requires a trimmed reason of 20–1000 characters. Each decision stores the reviewer ID from `request.auth.user.id` and the review timestamp. Only `draft` listings can transition, so sold, archived, active, rejected, or already-reviewed listings cannot be moderated again. The conditional single-document update makes concurrent decisions atomic: only one can match `status: "draft"`; subsequent decisions receive a conflict. No multi-document transaction is needed.
 
 Listing slug uniqueness and text-search/filter indexes are initialized once before the service's first listing API operation; failures prevent the operation and may be retried. Indexes are not created on each repository operation. The category and listing repositories continue to expose explicit index methods for deployment migrations, and importing these modules does not connect to MongoDB.
+
+## Admin dashboard analytics
+
+`GET /api/admin/dashboard/overview` returns aggregate-only statistics for the admin dashboard. It requires a verified Better Auth session with the `admin` role; guests receive 401 and buyers/sellers receive 403. The endpoint accepts no filters and does not return user records or private account, order, or payment fields.
+
+The response is wrapped as `{ "overview": { ... } }` and contains:
+
+- `users`: total, buyer, seller, and admin counts.
+- `sellerApplications.pending`.
+- `listings`: total and counts for the existing `draft`, `active`, `rejected`, `sold`, and `archived` states. `pendingModeration` is a convenience count equal to `draft`, because draft is the current moderation-queue state.
+- `orders`: total and counts for pending, confirmed, delivered, cancelled, and rejected states.
+- `reviews`: total and average rating (zero when there are no reviews).
+- `payments`: total, pending, verified successful count, and verified successful amount in BDT. A payment contributes to successful totals only when its status is `succeeded` and it has a server-recorded `verifiedAt` date.
+- `daily`: order counts, verified successful payment counts and amounts, and listing creation counts for the last seven UTC calendar days, including today. Missing dates are returned with zero values.
+
+The module uses MongoDB aggregation pipelines against the existing Better Auth `user`, `sellerApplications`, `listings`, `orders`, `reviews`, and `payments` collections; it does not fetch whole collections into application memory. Independent aggregation queries run concurrently. Date-query indexes for listing creation, order creation, and verified payment dates are initialized on the first dashboard request; index or aggregation errors use the central error handler and are not exposed to clients. Dashboard tests use injected collection ports and verify pipeline constraints, response mapping, authorization, empty results, missing dates, and safe errors; they do not prove aggregation performance or index use against production-sized MongoDB data.
 
 ## Order management
 
