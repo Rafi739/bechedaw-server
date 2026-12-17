@@ -1,6 +1,16 @@
 import { z } from "zod";
 
-const corsOriginSchema = z.string().url();
+const corsOriginSchema = z
+  .string()
+  .url()
+  .refine((value) => {
+    const url = new URL(value);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.hostname.length > 0 &&
+      url.origin === value
+    );
+  }, "must be an HTTP(S) origin only, without a path, query, fragment, or credentials");
 
 const envSchema = z
   .object({
@@ -16,18 +26,22 @@ const envSchema = z
           value.startsWith("mongodb://") ||
           value.startsWith("mongodb+srv://"),
         "must start with mongodb:// or mongodb+srv://",
-      )
-      .optional(),
-    MONGODB_DB_NAME: z.string().trim().min(1).default("bechedaw"),
+      ),
+    MONGODB_DB_NAME: z.string().trim().min(1),
+    BETTER_AUTH_URL: z.string().url(),
+    BETTER_AUTH_SECRET: z.string().min(32),
     CORS_ORIGINS: z.string().optional(),
   })
   .superRefine((values, context) => {
     if (values.NODE_ENV === "production") {
-      if (!values.MONGODB_URI) {
+      if (
+        URL.canParse(values.BETTER_AUTH_URL) &&
+        new URL(values.BETTER_AUTH_URL).protocol !== "https:"
+      ) {
         context.addIssue({
           code: "custom",
-          path: ["MONGODB_URI"],
-          message: "is required in production",
+          path: ["BETTER_AUTH_URL"],
+          message: "must use HTTPS in production",
         });
       }
 
@@ -42,15 +56,15 @@ const envSchema = z
 
     if (values.CORS_ORIGINS !== undefined) {
       const origins = values.CORS_ORIGINS.split(",")
-        .map((origin) => origin.trim())
-        .filter(Boolean);
+        .map((origin) => origin.trim());
       const result = z.array(corsOriginSchema).safeParse(origins);
 
       if (!result.success) {
         context.addIssue({
           code: "custom",
           path: ["CORS_ORIGINS"],
-          message: "must be a comma-separated list of valid origin URLs",
+          message:
+            "must be a comma-separated list of HTTP(S) origins without paths, query strings, or fragments",
         });
       }
     }
@@ -70,8 +84,7 @@ const corsOrigins =
   parsedEnv.data.CORS_ORIGINS === undefined
     ? ["http://localhost:3000"]
     : parsedEnv.data.CORS_ORIGINS.split(",")
-        .map((origin) => origin.trim())
-        .filter(Boolean);
+        .map((origin) => origin.trim());
 
 export const env = {
   ...parsedEnv.data,

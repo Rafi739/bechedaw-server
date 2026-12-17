@@ -1,6 +1,6 @@
 # Bechedaw API
 
-A modular Node.js and Express API foundation for Bechedaw.com. The project uses TypeScript, MongoDB's official Node.js driver, environment validation, and Better Auth as a dependency for a future authentication module. Authentication and marketplace business logic are not enabled yet.
+A modular Node.js and Express API foundation for Bechedaw.com. The project uses TypeScript, MongoDB's official Node.js driver, environment validation, and Better Auth for the initial authentication foundation.
 
 ## Requirements
 
@@ -17,7 +17,7 @@ npm install
 Copy-Item .env.example .env
 ```
 
-Edit `.env` for your local MongoDB and frontend origin, then run:
+Replace the MongoDB placeholders and set a private Better Auth secret in `.env`, then run:
 
 ```powershell
 npm run dev
@@ -25,7 +25,7 @@ npm run dev
 
 The API listens on `http://127.0.0.1:4000` by default. `GET /api/health` is a liveness endpoint and returns the service status and timestamp. It does not expose database details.
 
-If `MONGODB_URI` is configured, the server verifies the database connection before listening. It is optional in development so the health endpoint can run without a local MongoDB service; it is required in production. Database modules should obtain the shared database via `getDatabase()` from `src/config/database.ts`.
+The server connects to MongoDB and verifies the connection with a ping before listening in every environment. It reads `MONGODB_URI` and `MONGODB_DB_NAME` from `.env` (or the process environment) and will not start if either value is missing or the connection fails. Database modules should obtain the shared database via `getDatabase()` from `src/config/database.ts`.
 
 ## Environment variables
 
@@ -34,11 +34,19 @@ If `MONGODB_URI` is configured, the server verifies the database connection befo
 | `NODE_ENV` | `development` | `development`, `test`, or `production` |
 | `PORT` | `4000` | HTTP port (1–65535) |
 | `HOST` | `127.0.0.1` | Interface to bind; use `0.0.0.0` in containers |
-| `MONGODB_URI` | unset | MongoDB connection string; required in production |
-| `MONGODB_DB_NAME` | `bechedaw` | Database name |
+| `MONGODB_URI` | — | MongoDB Atlas connection string; required |
+| `MONGODB_DB_NAME` | — | Database name; required |
+| `BETTER_AUTH_URL` | — | Backend base URL used by Better Auth; required |
+| `BETTER_AUTH_SECRET` | — | Private Better Auth encryption/signing secret; at least 32 characters |
 | `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed frontend origins; must be explicit in production |
 
-`.env.example` contains local development values only. Keep real credentials in an ignored `.env` file or deployment secrets, never in source control.
+`.env.example` contains placeholders only. Keep real credentials in the ignored `.env` file or deployment secrets, never in source control.
+
+Generate a secret locally with Node.js and store the output in `.env` or your deployment secret manager:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+```
 
 ## Scripts
 
@@ -59,13 +67,21 @@ npm run typecheck  Run TypeScript without emitting
 - `src/types`: shared API types
 - `src/utils`: shared HTTP errors
 
-Better Auth is installed but not configured or mounted. When authentication is added, create an auth module and use Better Auth's MongoDB adapter with `getDatabase()`; keep provider secrets in environment configuration and mount its handler before JSON parsing as required by its Express integration. JWT/RBAC, payments, AI integrations, and marketplace features are intentionally out of scope for this foundation.
+## Authentication foundation
+
+Better Auth is mounted at `/api/auth` using its supported Node handler. It uses the shared MongoDB database and the official MongoDB adapter. The JWT plugin is enabled. Its signing keys are stored by the adapter in MongoDB.
+
+New users receive the `buyer` role by default. The `role` field is not accepted as client input, so registration cannot self-assign `seller` or `admin`. Role changes and seller/admin workflows are not implemented yet. `CORS_ORIGINS` is also used as Better Auth's trusted-origin list.
+
+Auth cookies use the `Secure` attribute in production and remain compatible with local HTTP development. Configure `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and `CORS_ORIGINS` for each environment. The auth instance is initialized on the first auth request and reuses the shared database connection; server startup still requires a successful MongoDB connection.
+
+Marketplace modules, role-management workflows, payments, and AI integrations are intentionally out of scope for this foundation.
 
 ## Production checks
 
 ```text
 NODE_ENV=production
-MONGODB_URI=mongodb+srv://...
+MONGODB_URI=mongodb+srv://<username>:<password>@<cluster-host>/?retryWrites=true&w=majority
 CORS_ORIGINS=https://your-frontend.example
 ```
 

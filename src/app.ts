@@ -4,6 +4,7 @@ import helmet from "helmet";
 import { env } from "./config/env.js";
 import { errorHandler } from "./middlewares/error-handler.js";
 import { notFoundHandler } from "./middlewares/not-found.js";
+import { authRequestHandler } from "./modules/auth/auth.routes.js";
 import { apiRouter } from "./routes/index.js";
 
 export const app = express();
@@ -16,6 +17,8 @@ app.use(
     credentials: true,
   }),
 );
+app.all("/api/auth", authRequestHandler);
+app.all("/api/auth/*path", authRequestHandler);
 app.use(express.json({ limit: "1mb" }));
 app.use("/api", apiRouter);
 app.use(notFoundHandler);
