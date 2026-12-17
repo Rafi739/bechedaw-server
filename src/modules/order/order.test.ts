@@ -167,6 +167,7 @@ test("order repository scopes reads, paginates, transitions conditionally, and c
   });
   assert.equal(insertedDocument?._id, id);
   assert.equal(insertedDocument?.status, "pending");
+  assert.equal(insertedDocument?.paymentStatus, "unpaid");
   assert.equal(insertedDocument?.quantity, 1);
   assert.ok(insertedDocument?.createdAt instanceof Date);
   assert.equal(insertedDocument?.createdAt, insertedDocument?.updatedAt);
@@ -211,6 +212,10 @@ test("order repository scopes reads, paginates, transitions conditionally, and c
     _id: id,
     buyerId: "buyer-1",
     status: "pending",
+    $or: [
+      { paymentStatus: "unpaid" },
+      { paymentStatus: { $exists: false } },
+    ],
   });
   assert.equal(lastUpdate?.$set?.status, "cancelled");
 
@@ -219,21 +224,53 @@ test("order repository scopes reads, paginates, transitions conditionally, and c
     _id: id,
     sellerId: "seller-1",
     status: "pending",
+    paymentStatus: { $ne: "requires_review" },
   });
   assert.equal(lastUpdate?.$set?.status, "confirmed");
 
   assert.equal(await repository.rejectPendingBySeller(id, "seller-1"), true);
+  assert.deepEqual(lastUpdateFilter, {
+    _id: id,
+    sellerId: "seller-1",
+    status: "pending",
+    $or: [
+      { paymentStatus: "unpaid" },
+      { paymentStatus: { $exists: false } },
+    ],
+  });
   assert.equal(lastUpdate?.$set?.status, "rejected");
   assert.equal(await repository.deliverConfirmedBySeller(id, "seller-1"), true);
   assert.deepEqual(lastUpdateFilter, {
     _id: id,
     sellerId: "seller-1",
     status: "confirmed",
+    paymentStatus: { $ne: "requires_review" },
   });
   assert.equal(lastUpdate?.$set?.status, "delivered");
 
   matchedCount = 0;
   assert.equal(await repository.deliverConfirmedBySeller(id, "seller-1"), false);
+
+  matchedCount = 1;
+  assert.equal(await repository.markPaymentPaid(id, "buyer-1", new ObjectId()), true);
+  assert.deepEqual(lastUpdateFilter, {
+    _id: id,
+    buyerId: "buyer-1",
+    status: { $in: ["pending", "confirmed"] },
+    $or: [
+      { paymentStatus: "unpaid" },
+      { paymentStatus: { $exists: false } },
+    ],
+  });
+  assert.equal(lastUpdate?.$set?.paymentStatus, "paid");
+
+  assert.equal(await repository.markPaymentReview(id, "buyer-1", new ObjectId()), true);
+  assert.deepEqual(lastUpdateFilter, {
+    _id: id,
+    buyerId: "buyer-1",
+    paymentStatus: { $ne: "paid" },
+  });
+  assert.equal(lastUpdate?.$set?.paymentStatus, "requires_review");
 
   await repository.ensureIndexes();
   assert.deepEqual(indexes, [

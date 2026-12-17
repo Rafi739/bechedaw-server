@@ -97,6 +97,7 @@ function createHarness(initialListing = makeListing()) {
         _id: id,
         ...input,
         status: "pending",
+        paymentStatus: "unpaid",
         createdAt: now,
         updatedAt: now,
       });
@@ -145,6 +146,35 @@ function createHarness(initialListing = makeListing()) {
     },
     async deliverConfirmedBySeller(id, ownerId) {
       return transitionOrder(id, ownerId, "sellerId", "confirmed", "delivered");
+    },
+    async markPaymentPaid(id, ownerId, paymentId) {
+      const order = orders.find(
+        (candidate) =>
+          candidate._id.equals(id) &&
+          candidate.buyerId === ownerId &&
+          (candidate.paymentStatus === undefined ||
+            candidate.paymentStatus === "unpaid"),
+      );
+      if (!order) {
+        return false;
+      }
+      order.paymentStatus = "paid";
+      order.paymentId = paymentId;
+      return true;
+    },
+    async markPaymentReview(id, ownerId, paymentId) {
+      const order = orders.find(
+        (candidate) =>
+          candidate._id.equals(id) &&
+          candidate.buyerId === ownerId &&
+          candidate.paymentStatus !== "paid",
+      );
+      if (!order) {
+        return false;
+      }
+      order.paymentStatus = "requires_review";
+      order.paymentId = paymentId;
+      return true;
     },
     async ensureIndexes() {
       indexCalls += 1;

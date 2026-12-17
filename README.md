@@ -39,6 +39,10 @@ The server connects to MongoDB and verifies the connection with a ping before li
 | `BETTER_AUTH_URL` | — | Backend base URL used by Better Auth; required |
 | `BETTER_AUTH_SECRET` | — | Private Better Auth encryption/signing secret; at least 32 characters |
 | `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed frontend origins; must be explicit in production |
+| `SSLCOMMERZ_STORE_ID` | — | SSLCommerz store ID; required with the password and callback base URL to enable payments |
+| `SSLCOMMERZ_STORE_PASSWORD` | — | Private SSLCommerz store password; keep it in `.env` or deployment secrets |
+| `SSLCOMMERZ_SANDBOX` | `true` | `true` uses SSLCommerz sandbox; set `false` only with production credentials |
+| `SSLCOMMERZ_CALLBACK_BASE_URL` | — | Public backend HTTP(S) origin (no path) used to construct provider callbacks; HTTPS is required in production |
 
 `.env.example` contains placeholders only. Keep real credentials in the ignored `.env` file or deployment secrets, never in source control.
 
@@ -63,7 +67,7 @@ npm test           Run database-free tests
 
 - `src/config`: validated environment and shared MongoDB connection
 - `src/middlewares`: centralized 404 and error handling
-- `src/modules`: feature modules for health, auth, category, listing, seller applications, and orders
+- `src/modules`: feature modules for health, auth, category, listing, seller applications, orders, and payments
 - `src/routes`: API route composition under `/api`
 - `src/types`: shared API types
 - `src/utils`: shared HTTP errors
@@ -76,7 +80,7 @@ New users receive the `buyer` role by default. The `role` field is not accepted 
 
 Auth cookies use the `Secure` attribute in production and remain compatible with local HTTP development. Configure `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and `CORS_ORIGINS` for each environment. The auth instance is initialized on the first auth request and reuses the shared database connection; server startup still requires a successful MongoDB connection.
 
-Payments and AI integrations are intentionally out of scope for this foundation.
+AI integrations are intentionally out of scope for this foundation.
 
 ## Category and listing modules
 
@@ -124,6 +128,35 @@ Supported transitions are `pending` to `confirmed`, `rejected`, or `cancelled`, 
 Order creation reserves an active listing using an atomic conditional listing update and inserts its pending order in the same MongoDB transaction. A reservation remains active but is hidden from public listing reads and blocks seller edits/deletion. Seller confirmation atomically changes the order to `confirmed`, marks the listing `sold`, and clears the reservation. Seller rejection or buyer cancellation atomically changes the order and releases the reservation. Thus a listing is not marked sold before confirmation, and only one buyer can reserve it at a time.
 
 Transactions require MongoDB transaction support, such as a replica set or sharded cluster. Order creation and state changes intentionally have no non-transactional fallback; unsupported deployments fail instead of allowing partially updated order/listing state. Database-free tests use injected repositories and an in-memory transaction harness; they validate application logic but do not prove live MongoDB transaction or concurrency behavior. Order and listing indexes are initialized once before order operations, and index failures block those operations.
+
+## Payments
+
+The payment module integrates with SSLCommerz's hosted checkout. Leave `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, and `SSLCOMMERZ_CALLBACK_BASE_URL` blank to keep payment unavailable; the sandbox flag alone does not enable checkout. To enable it, obtain an SSLCommerz store ID and password for the chosen environment, set `SSLCOMMERZ_SANDBOX=true` for sandbox or `false` for live credentials, and configure `SSLCOMMERZ_CALLBACK_BASE_URL` as a publicly reachable backend origin. Use credentials issued for the matching sandbox or production environment, and do not put credentials in source control. The provider API hosts are `https://sandbox.sslcommerz.com` and `https://securepay.sslcommerz.com`; checkout and validation paths follow SSLCommerz's official SDK (`/gwprocess/v4/api.php` and `/validator/api/validationserverAPI.php`). See the [official SSLCommerz PHP SDK](https://github.com/sslcommerz/SSLCommerz-PHP) and [Java SDK](https://github.com/sslcommerz/SSLCommerz-Java) for provider protocol details.
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| `POST` | `/api/payments/initialize` | Authenticated buyer; initializes checkout for their pending order |
+| `POST` | `/api/payments/callbacks/success` | SSLCommerz signed success redirect; server-side validated |
+| `POST` | `/api/payments/callbacks/failure` | SSLCommerz signed failure callback |
+| `POST` | `/api/payments/callbacks/cancel` | SSLCommerz signed cancellation callback |
+| `POST` | `/api/payments/callbacks/ipn` | SSLCommerz signed IPN; server-side validates success |
+
+The callback origin creates these URLs, which must be reachable by SSLCommerz:
+
+| Callback | URL |
+| --- | --- |
+| Success redirect | `POST {SSLCOMMERZ_CALLBACK_BASE_URL}/api/payments/callbacks/success` |
+| Failure redirect | `POST {SSLCOMMERZ_CALLBACK_BASE_URL}/api/payments/callbacks/failure` |
+| Cancel redirect | `POST {SSLCOMMERZ_CALLBACK_BASE_URL}/api/payments/callbacks/cancel` |
+| IPN | `POST {SSLCOMMERZ_CALLBACK_BASE_URL}/api/payments/callbacks/ipn` |
+
+`POST /api/payments/initialize` requires a verified buyer session. Its strict body accepts the order ID and shipping/contact details only; buyer name/email come from the session, while amount and currency (`BDT`) come from the stored order. A buyer can initialize payment only for their own pending order. SSLCommerz currently accepts BDT amounts from Tk 10.00 through Tk 500,000.00; unsupported precision and amounts outside those limits are rejected. The server first commits a pending payment record, then initializes provider checkout and saves the returned URL before responding. Provider initialization failures release the pending-order slot. Concurrent attempts are constrained by a unique partial index allowing one pending payment per order.
+
+The success redirect and IPN must pass SSLCommerz's signed callback check and server-to-server validation using `val_id`; transaction ID, amount, and currency are compared exactly with the stored payment before the order is marked paid. Failure and cancellation callbacks require the official `verify_sign`/`verify_key` signature and must match the stored transaction amount and currency. Browser redirects alone cannot mark an order paid. Callbacks are idempotent and all payment/order state writes use the same MongoDB session in a transaction.
+
+Payment initialization and callback writes require MongoDB transaction support (replica set or sharded cluster). A process interruption after reserving the pending payment but before saving the provider URL can leave an in-progress payment requiring operational reconciliation; the module does not automatically retry that provider request. If a verified provider success arrives after an order has become ineligible, the payment and order are recorded for review rather than silently fulfilling the order; this foundation does not implement refunds or manual reconciliation endpoints. Buyer cancellation and seller rejection are blocked after an order is marked paid.
+
+Payment tests inject provider responses and in-memory repositories; they do not prove live SSLCommerz credentials, actual provider callback delivery/signatures, or MongoDB transaction/concurrency behavior. Complete sandbox-to-production verification with real provider accounts and a replica-set deployment before enabling live checkout.
 
 ## Seller application workflow
 

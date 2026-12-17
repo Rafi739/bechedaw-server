@@ -8,7 +8,7 @@
     "start": "node --env-file-if-exists=.env dist/server.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --import tsx --test src/middlewares/auth.middleware.test.ts src/modules/category/category.test.ts src/modules/listing/listing.test.ts src/modules/listing/listing.service.test.ts src/modules/listing/listing.routes.test.ts src/modules/listing/listing.moderation.routes.test.ts src/modules/order/order.test.ts src/modules/order/order.service.test.ts src/modules/order/order.routes.test.ts src/modules/seller-application/seller-application.test.ts src/modules/seller-application/seller-application.service.test.ts"
+    "test": "node --import tsx --test src/middlewares/auth.middleware.test.ts src/modules/category/category.test.ts src/modules/listing/listing.test.ts src/modules/listing/listing.service.test.ts src/modules/listing/listing.routes.test.ts src/modules/listing/listing.moderation.routes.test.ts src/modules/order/order.test.ts src/modules/order/order.service.test.ts src/modules/order/order.routes.test.ts src/modules/payment/payment.test.ts src/modules/payment/payment.service.test.ts src/modules/payment/payment.routes.test.ts src/modules/seller-application/seller-application.test.ts src/modules/seller-application/seller-application.service.test.ts"
   },
   "repository": {
     "type": "git",

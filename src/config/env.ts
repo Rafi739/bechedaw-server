@@ -12,6 +12,34 @@ const corsOriginSchema = z
     );
   }, "must be an HTTP(S) origin only, without a path, query, fragment, or credentials");
 
+const optionalEnvValue = z.preprocess(
+  (value: unknown) =>
+    typeof value === "string" && value.trim() === "" ? undefined : value,
+  z.string().trim().min(1).optional(),
+);
+
+const paymentCallbackBaseUrlSchema = z.preprocess(
+  (value: unknown) =>
+    typeof value === "string" && value.trim() === "" ? undefined : value,
+  z
+    .string()
+    .trim()
+    .url()
+    .refine((value) => {
+      const url = new URL(value);
+      return (
+        (url.protocol === "http:" || url.protocol === "https:") &&
+        url.hostname.length > 0 &&
+        url.pathname === "/" &&
+        !url.search &&
+        !url.hash &&
+        !url.username &&
+        !url.password
+      );
+    }, "must be an HTTP(S) backend origin without a path, query, fragment, or credentials")
+    .optional(),
+);
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -31,6 +59,13 @@ const envSchema = z
     BETTER_AUTH_URL: z.string().url(),
     BETTER_AUTH_SECRET: z.string().min(32),
     CORS_ORIGINS: z.string().optional(),
+    SSLCOMMERZ_STORE_ID: optionalEnvValue,
+    SSLCOMMERZ_STORE_PASSWORD: optionalEnvValue,
+    SSLCOMMERZ_SANDBOX: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((value) => value === "true"),
+    SSLCOMMERZ_CALLBACK_BASE_URL: paymentCallbackBaseUrlSchema,
   })
   .superRefine((values, context) => {
     if (values.NODE_ENV === "production") {
@@ -67,6 +102,39 @@ const envSchema = z
             "must be a comma-separated list of HTTP(S) origins without paths, query strings, or fragments",
         });
       }
+    }
+
+    const paymentConfig = {
+      SSLCOMMERZ_STORE_ID: values.SSLCOMMERZ_STORE_ID,
+      SSLCOMMERZ_STORE_PASSWORD: values.SSLCOMMERZ_STORE_PASSWORD,
+      SSLCOMMERZ_CALLBACK_BASE_URL: values.SSLCOMMERZ_CALLBACK_BASE_URL,
+    };
+    const hasPaymentConfig = Object.values(paymentConfig).some(
+      (value) => value !== undefined,
+    );
+
+    if (hasPaymentConfig) {
+      for (const [key, value] of Object.entries(paymentConfig)) {
+        if (value === undefined) {
+          context.addIssue({
+            code: "custom",
+            path: [key],
+            message: "is required when SSLCommerz is configured",
+          });
+        }
+      }
+    }
+
+    if (
+      values.NODE_ENV === "production" &&
+      values.SSLCOMMERZ_CALLBACK_BASE_URL !== undefined &&
+      new URL(values.SSLCOMMERZ_CALLBACK_BASE_URL).protocol !== "https:"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["SSLCOMMERZ_CALLBACK_BASE_URL"],
+        message: "must use HTTPS in production",
+      });
     }
   });
 

@@ -79,6 +79,16 @@ export interface OrderRepository {
   confirmPendingBySeller(id: ObjectId, sellerId: string): Promise<boolean>;
   rejectPendingBySeller(id: ObjectId, sellerId: string): Promise<boolean>;
   deliverConfirmedBySeller(id: ObjectId, sellerId: string): Promise<boolean>;
+  markPaymentPaid(
+    id: ObjectId,
+    buyerId: string,
+    paymentId: ObjectId,
+  ): Promise<boolean>;
+  markPaymentReview(
+    id: ObjectId,
+    buyerId: string,
+    paymentId: ObjectId,
+  ): Promise<boolean>;
   ensureIndexes(): Promise<void>;
 }
 
@@ -126,6 +136,13 @@ function orderPage(
 function statusFilter(status: OrderStatus | undefined): Filter<Order> {
   return status === undefined ? {} : { status };
 }
+
+const unpaidOrderFilter: Filter<Order> = {
+  $or: [
+    { paymentStatus: "unpaid" },
+    { paymentStatus: { $exists: false } },
+  ],
+};
 
 export function createOrderRepository(
   collection: OrderCollectionPort,
@@ -177,6 +194,7 @@ export function createOrderRepository(
           _id: id,
           ...input,
           status: "pending",
+          paymentStatus: "unpaid",
           createdAt: now,
           updatedAt: now,
         },
@@ -208,30 +226,79 @@ export function createOrderRepository(
 
     cancelPendingByBuyer(id, buyerId): Promise<boolean> {
       return transition(
-        { _id: id, buyerId, status: "pending" },
+        { _id: id, buyerId, status: "pending", ...unpaidOrderFilter },
         "cancelled",
       );
     },
 
     confirmPendingBySeller(id, sellerId): Promise<boolean> {
       return transition(
-        { _id: id, sellerId, status: "pending" },
+        {
+          _id: id,
+          sellerId,
+          status: "pending",
+          paymentStatus: { $ne: "requires_review" },
+        },
         "confirmed",
       );
     },
 
     rejectPendingBySeller(id, sellerId): Promise<boolean> {
       return transition(
-        { _id: id, sellerId, status: "pending" },
+        { _id: id, sellerId, status: "pending", ...unpaidOrderFilter },
         "rejected",
       );
     },
 
     deliverConfirmedBySeller(id, sellerId): Promise<boolean> {
       return transition(
-        { _id: id, sellerId, status: "confirmed" },
+        {
+          _id: id,
+          sellerId,
+          status: "confirmed",
+          paymentStatus: { $ne: "requires_review" },
+        },
         "delivered",
       );
+    },
+
+    async markPaymentPaid(id, buyerId, paymentId): Promise<boolean> {
+      const result = await collection.updateOne(
+        {
+          _id: id,
+          buyerId,
+          status: { $in: ["pending", "confirmed"] },
+          ...unpaidOrderFilter,
+        },
+        {
+          $set: {
+            paymentStatus: "paid",
+            paymentId,
+            updatedAt: new Date(),
+          },
+        },
+        sessionOptions,
+      );
+      return result.matchedCount > 0;
+    },
+
+    async markPaymentReview(id, buyerId, paymentId): Promise<boolean> {
+      const result = await collection.updateOne(
+        {
+          _id: id,
+          buyerId,
+          paymentStatus: { $ne: "paid" },
+        },
+        {
+          $set: {
+            paymentStatus: "requires_review",
+            paymentId,
+            updatedAt: new Date(),
+          },
+        },
+        sessionOptions,
+      );
+      return result.matchedCount > 0;
     },
 
     async ensureIndexes(): Promise<void> {

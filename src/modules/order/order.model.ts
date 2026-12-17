@@ -10,6 +10,14 @@ export const ORDER_STATUSES = [
 
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
+export const ORDER_PAYMENT_STATUSES = [
+  "unpaid",
+  "paid",
+  "requires_review",
+] as const;
+
+export type OrderPaymentStatus = (typeof ORDER_PAYMENT_STATUSES)[number];
+
 export const ORDER_STATUS_TRANSITIONS = {
   pending: ["confirmed", "rejected", "cancelled"],
   confirmed: ["delivered"],
@@ -39,6 +47,8 @@ export type Order = {
   quantity: 1;
   totalAmount: number;
   status: OrderStatus;
+  paymentStatus?: OrderPaymentStatus | undefined;
+  paymentId?: ObjectId | undefined;
   createdAt: Date;
   updatedAt: Date;
 };
