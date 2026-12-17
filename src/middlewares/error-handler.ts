@@ -2,6 +2,19 @@ import type { ErrorRequestHandler } from "express";
 import type { ApiErrorResponse } from "../types/api.js";
 import { HttpError } from "../utils/http-error.js";
 
+function getSafeErrorType(error: unknown): string {
+  if (
+    error instanceof Error &&
+    /^(Mongo[A-Za-z]*Error|Error|TypeError|RangeError|SystemError)$/.test(
+      error.name,
+    )
+  ) {
+    return error.name;
+  }
+
+  return "UnknownError";
+}
+
 export const errorHandler: ErrorRequestHandler = (
   error: unknown,
   _request,
@@ -22,7 +35,7 @@ export const errorHandler: ErrorRequestHandler = (
         : "Request failed";
 
   if (statusCode >= 500) {
-    console.error(error);
+    console.error(`Request failed (${getSafeErrorType(error)}).`);
   }
 
   const payload: ApiErrorResponse = {
