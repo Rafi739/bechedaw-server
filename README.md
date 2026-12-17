@@ -77,11 +77,25 @@ Auth cookies use the `Secure` attribute in production and remain compatible with
 
 Marketplace modules, role-management workflows, payments, and AI integrations are intentionally out of scope for this foundation.
 
-## Category and listing foundations
+## Category and listing modules
 
-The category and listing modules define MongoDB document types, strict Zod create/update schemas, and collection-injected repositories. They use only the `categories` and `listings` collections and do not add API routes or controllers. Their repositories expose explicit index-creation methods; index initialization or migration must complete successfully before enabling category or listing writes, especially because the slug indexes enforce uniqueness. Index creation is not performed on each repository operation, and importing the modules does not connect to MongoDB.
+The category module defines its MongoDB document type, strict Zod schemas, and an injectable repository. It uses the existing `categories` collection and does not expose category routes yet.
 
-The public listing creation schema does not accept `sellerId`. Future listing controllers must derive it from the verified Better Auth session (`request.auth.user.id`) when constructing trusted repository input, never from request bodies or query parameters. Listing updates cannot change `sellerId`.
+The listing module provides typed schemas and a repository for the existing `listings` collection, plus these API routes:
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| `GET` | `/api/listings` | Public; active listings only |
+| `GET` | `/api/listings/:id` | Public; active listings only |
+| `POST` | `/api/listings` | Authenticated sellers |
+| `PATCH` | `/api/listings/:id` | Authenticated owner-seller |
+| `DELETE` | `/api/listings/:id` | Authenticated owner-seller |
+
+Public listing queries accept `page` (default `1`, maximum `1,000,000`), `pageSize` (default `20`, maximum `100`), `search` (title/description text search), `categoryId`, `condition`, and `sort` (`newest`, `price-asc`, or `price-desc`). Responses include `items` and pagination metadata (`page`, `pageSize`, `totalItems`, and `totalPages`). Invalid IDs and query values receive a validation error; listings that are not active are not exposed by public reads.
+
+Seller write routes require the verified Better Auth session and `seller` role. The seller ID comes only from `request.auth.user.id`; the strict request schemas reject client-supplied `sellerId` and `status`. New listings use the existing `draft` status, which keeps them private until a future trusted moderation workflow activates them. Sellers cannot change status or update/delete another seller's listing. Admin moderation endpoints are not included.
+
+Listing slug uniqueness and text-search/filter indexes are initialized once before the service's first listing API operation; failures prevent the operation and may be retried. Indexes are not created on each repository operation. The category and listing repositories continue to expose explicit index methods for deployment migrations, and importing these modules does not connect to MongoDB.
 
 ## Seller application workflow
 

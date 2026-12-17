@@ -3,19 +3,22 @@ import { ObjectId } from "mongodb";
 import type {
   CreateIndexesOptions,
   Filter,
+  FindOptions,
   IndexSpecification,
   OptionalUnlessRequiredId,
   UpdateFilter,
 } from "mongodb";
 import { test } from "node:test";
-import type { Listing } from "./listing.model.js";
+import type { Listing, ListingRecord } from "./listing.model.js";
 import {
   createListingRepository,
   type ListingCollectionPort,
 } from "./listing.repository.js";
 import {
   listingCreateSchema,
+  listingListQuerySchema,
   listingRepositoryCreateSchema,
+  listingSellerUpdateSchema,
   listingUpdateSchema,
 } from "./listing.validation.js";
 
@@ -114,7 +117,14 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
   let lastFilter: Filter<Listing> | undefined;
   let lastUpdateFilter: Filter<Listing> | undefined;
   let lastUpdate: UpdateFilter<Listing> | undefined;
+  let lastFindFilter: Filter<Listing> | undefined;
+  let lastFindOptions: FindOptions | undefined;
+  let lastCountFilter: Filter<Listing> | undefined;
+  let lastDeleteFilter: Filter<Listing> | undefined;
   let matchedCount = 1;
+  let deletedCount = 1;
+  const totalItems = 21;
+  let publicItems: ListingRecord[] = [];
   const indexes: Array<{
     index: IndexSpecification;
     options: CreateIndexesOptions | undefined;
@@ -129,10 +139,27 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
       lastFilter = filter;
       return null;
     },
+    find(filter, options) {
+      lastFindFilter = filter;
+      lastFindOptions = options;
+      return {
+        async toArray() {
+          return publicItems;
+        },
+      };
+    },
+    async countDocuments(filter) {
+      lastCountFilter = filter;
+      return totalItems;
+    },
     async updateOne(filter, update) {
       lastUpdateFilter = filter;
       lastUpdate = update;
       return { matchedCount };
+    },
+    async deleteOne(filter) {
+      lastDeleteFilter = filter;
+      return { deletedCount };
     },
     async createIndex(index, options) {
       indexes.push({ index, options });
@@ -157,6 +184,47 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
   await repository.findBySlug("used-camera");
   assert.deepEqual(lastFilter, { slug: "used-camera" });
 
+  await repository.findPublicById(insertedId);
+  assert.deepEqual(lastFilter, { _id: insertedId, status: "active" });
+
+  const categoryId = new ObjectId();
+  publicItems = [
+    {
+      _id: insertedId,
+      ...insertedDocument,
+      status: "active",
+    },
+  ];
+  const publicPage = await repository.listPublic(
+    listingListQuerySchema.parse({
+      page: "3",
+      pageSize: "10",
+      search: " camera ",
+      categoryId: categoryId.toHexString(),
+      condition: "good",
+      sort: "price-asc",
+    }),
+  );
+  assert.deepEqual(lastFindFilter, {
+    status: "active",
+    categoryId,
+    condition: "good",
+    $text: { $search: "camera" },
+  });
+  assert.deepEqual(lastCountFilter, lastFindFilter);
+  assert.deepEqual(lastFindOptions, {
+    sort: { price: 1, _id: 1 },
+    skip: 20,
+    limit: 10,
+  });
+  assert.deepEqual(publicPage, {
+    items: publicItems,
+    page: 3,
+    pageSize: 10,
+    totalItems: 21,
+    totalPages: 3,
+  });
+
   const wasUpdated = await repository.updateById(
     insertedId,
     listingUpdateSchema.parse({
@@ -180,6 +248,36 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
       insertedId,
       listingUpdateSchema.parse({ status: "sold" }),
     ),
+    false,
+  );
+
+  assert.equal(
+    await repository.updateOwnedById(
+      insertedId,
+      "verified-seller-id",
+      listingSellerUpdateSchema.parse({ title: "Seller update" }),
+    ),
+    false,
+  );
+  assert.deepEqual(lastUpdateFilter, {
+    _id: insertedId,
+    sellerId: "verified-seller-id",
+  });
+  assert.equal(lastUpdate?.$set?.title, "Seller update");
+  assert.equal("status" in (lastUpdate?.$set ?? {}), false);
+  assert.equal("sellerId" in (lastUpdate?.$set ?? {}), false);
+
+  assert.equal(
+    await repository.deleteOwnedById(insertedId, "verified-seller-id"),
+    true,
+  );
+  assert.deepEqual(lastDeleteFilter, {
+    _id: insertedId,
+    sellerId: "verified-seller-id",
+  });
+  deletedCount = 0;
+  assert.equal(
+    await repository.deleteOwnedById(insertedId, "another-seller-id"),
     false,
   );
 

@@ -1,30 +1,69 @@
 import type {
   CreateIndexesOptions,
   Filter,
+  FindOptions,
   IndexSpecification,
   ObjectId,
   OptionalUnlessRequiredId,
+  Sort,
   UpdateFilter,
 } from "mongodb";
 import type { Listing, ListingRecord } from "./listing.model.js";
 import type {
+  ListingListQueryInput,
   ListingRepositoryCreateInput,
+  ListingSellerUpdateInput,
+  ListingSortOrder,
   ListingUpdateInput,
 } from "./listing.validation.js";
+
+export interface ListingCursor {
+  toArray(): Promise<ListingRecord[]>;
+}
 
 export interface ListingCollectionPort {
   insertOne(
     document: OptionalUnlessRequiredId<Listing>,
   ): Promise<{ insertedId: ObjectId }>;
   findOne(filter: Filter<Listing>): Promise<ListingRecord | null>;
+  find(
+    filter: Filter<Listing>,
+    options?: FindOptions,
+  ): ListingCursor;
+  countDocuments(filter: Filter<Listing>): Promise<number>;
   updateOne(
     filter: Filter<Listing>,
     update: UpdateFilter<Listing>,
   ): Promise<{ matchedCount: number }>;
+  deleteOne(filter: Filter<Listing>): Promise<{ deletedCount: number }>;
   createIndex(
     index: IndexSpecification,
     options?: CreateIndexesOptions,
   ): Promise<string>;
+}
+
+export interface ListingPage {
+  items: ListingRecord[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+export interface ListingRepository {
+  create(input: ListingRepositoryCreateInput): Promise<ObjectId>;
+  findById(id: ObjectId): Promise<ListingRecord | null>;
+  findBySlug(slug: string): Promise<ListingRecord | null>;
+  findPublicById(id: ObjectId): Promise<ListingRecord | null>;
+  listPublic(input: ListingListQueryInput): Promise<ListingPage>;
+  updateById(id: ObjectId, patch: ListingUpdateInput): Promise<boolean>;
+  updateOwnedById(
+    id: ObjectId,
+    sellerId: string,
+    patch: ListingSellerUpdateInput,
+  ): Promise<boolean>;
+  deleteOwnedById(id: ObjectId, sellerId: string): Promise<boolean>;
+  ensureIndexes(): Promise<void>;
 }
 
 const listingIndexes = [
@@ -53,7 +92,34 @@ const listingIndexes = [
   options: CreateIndexesOptions;
 }[];
 
-export function createListingRepository(collection: ListingCollectionPort) {
+const listingSorts = {
+  newest: { createdAt: -1, _id: -1 },
+  "price-asc": { price: 1, _id: 1 },
+  "price-desc": { price: -1, _id: -1 },
+} satisfies Record<ListingSortOrder, Sort>;
+
+function listingUpdates(patch: ListingUpdateInput): Partial<Listing> {
+  const updates: Partial<Listing> = { updatedAt: new Date() };
+  if (patch.title !== undefined) updates.title = patch.title;
+  if (patch.slug !== undefined) updates.slug = patch.slug;
+  if (patch.description !== undefined) {
+    updates.description = patch.description;
+  }
+  if (patch.categoryId !== undefined) {
+    updates.categoryId = patch.categoryId;
+  }
+  if (patch.price !== undefined) updates.price = patch.price;
+  if (patch.condition !== undefined) updates.condition = patch.condition;
+  if (patch.images !== undefined) updates.images = patch.images;
+  if (patch.location !== undefined) updates.location = patch.location;
+  if (patch.status !== undefined) updates.status = patch.status;
+
+  return updates;
+}
+
+export function createListingRepository(
+  collection: ListingCollectionPort,
+): ListingRepository {
   return {
     async create(input: ListingRepositoryCreateInput): Promise<ObjectId> {
       const now = new Date();
@@ -74,31 +140,66 @@ export function createListingRepository(collection: ListingCollectionPort) {
       return collection.findOne({ slug });
     },
 
+    findPublicById(id: ObjectId): Promise<ListingRecord | null> {
+      return collection.findOne({ _id: id, status: "active" });
+    },
+
+    async listPublic(input: ListingListQueryInput): Promise<ListingPage> {
+      const filter: Filter<Listing> = {
+        status: "active",
+        ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+        ...(input.condition ? { condition: input.condition } : {}),
+        ...(input.search ? { $text: { $search: input.search } } : {}),
+      };
+      const skip = (input.page - 1) * input.pageSize;
+      const [items, totalItems] = await Promise.all([
+        collection
+          .find(filter, {
+            sort: listingSorts[input.sort],
+            skip,
+            limit: input.pageSize,
+          })
+          .toArray(),
+        collection.countDocuments(filter),
+      ]);
+
+      return {
+        items,
+        page: input.page,
+        pageSize: input.pageSize,
+        totalItems,
+        totalPages: Math.ceil(totalItems / input.pageSize),
+      };
+    },
+
     async updateById(
       id: ObjectId,
       patch: ListingUpdateInput,
     ): Promise<boolean> {
-      const updates: Partial<Listing> = { updatedAt: new Date() };
-      if (patch.title !== undefined) updates.title = patch.title;
-      if (patch.slug !== undefined) updates.slug = patch.slug;
-      if (patch.description !== undefined) {
-        updates.description = patch.description;
-      }
-      if (patch.categoryId !== undefined) {
-        updates.categoryId = patch.categoryId;
-      }
-      if (patch.price !== undefined) updates.price = patch.price;
-      if (patch.condition !== undefined) updates.condition = patch.condition;
-      if (patch.images !== undefined) updates.images = patch.images;
-      if (patch.location !== undefined) updates.location = patch.location;
-      if (patch.status !== undefined) updates.status = patch.status;
-
       const result = await collection.updateOne(
         { _id: id },
-        { $set: updates },
+        { $set: listingUpdates(patch) },
       );
 
       return result.matchedCount > 0;
+    },
+
+    async updateOwnedById(
+      id: ObjectId,
+      sellerId: string,
+      patch: ListingSellerUpdateInput,
+    ): Promise<boolean> {
+      const result = await collection.updateOne(
+        { _id: id, sellerId },
+        { $set: listingUpdates(patch) },
+      );
+
+      return result.matchedCount > 0;
+    },
+
+    async deleteOwnedById(id: ObjectId, sellerId: string): Promise<boolean> {
+      const result = await collection.deleteOne({ _id: id, sellerId });
+      return result.deletedCount > 0;
     },
 
     async ensureIndexes(): Promise<void> {

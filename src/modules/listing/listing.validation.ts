@@ -37,6 +37,8 @@ const sellerIdSchema = z
   .min(1, "sellerId must not be empty")
   .max(128, "sellerId must be at most 128 characters");
 
+export const listingSellerIdSchema = sellerIdSchema;
+
 const listingFieldsSchema = z.strictObject({
   title: titleSchema,
   slug: slugSchema,
@@ -48,33 +50,75 @@ const listingFieldsSchema = z.strictObject({
   location: locationSchema,
 });
 
+const listingUpdateFieldsSchema = listingFieldsSchema.partial();
+
 export const listingCreateSchema = listingFieldsSchema.extend({
   status: statusSchema.default("draft"),
 });
+
+export const listingSellerCreateSchema = listingFieldsSchema;
 
 export const listingRepositoryCreateSchema = listingCreateSchema.extend({
   sellerId: sellerIdSchema,
 });
 
-export const listingUpdateSchema = z
-  .strictObject({
-    title: titleSchema.optional(),
-    slug: slugSchema.optional(),
-    description: descriptionSchema.optional(),
-    categoryId: mongoObjectIdSchema.optional(),
-    price: priceSchema.optional(),
-    condition: conditionSchema.optional(),
-    images: imagesSchema.optional(),
-    location: locationSchema.optional(),
+function hasListingChanges(listing: Record<string, unknown>): boolean {
+  return Object.values(listing).some((value) => value !== undefined);
+}
+
+export const listingSellerUpdateSchema = listingUpdateFieldsSchema.refine(
+  hasListingChanges,
+  "at least one listing field must be provided",
+);
+
+export const listingUpdateSchema = listingUpdateFieldsSchema
+  .extend({
     status: statusSchema.optional(),
   })
   .refine(
-    (listing) => Object.values(listing).some((value) => value !== undefined),
+    hasListingChanges,
     "at least one listing field must be provided",
   );
 
+const queryIntegerSchema = (maximum: number, defaultValue: number) =>
+  z.preprocess(
+    (value: unknown) =>
+      typeof value === "string" && /^\d+$/.test(value)
+        ? Number(value)
+        : value,
+    z.number().int().min(1).max(maximum).default(defaultValue),
+  );
+
+export const LISTING_SORT_ORDERS = [
+  "newest",
+  "price-asc",
+  "price-desc",
+] as const;
+
+export const listingListQuerySchema = z.strictObject({
+  page: queryIntegerSchema(1_000_000, 1),
+  pageSize: queryIntegerSchema(100, 20),
+  search: z
+    .string()
+    .trim()
+    .min(1, "search must not be empty")
+    .max(100, "search must be at most 100 characters")
+    .optional(),
+  categoryId: mongoObjectIdSchema.optional(),
+  condition: conditionSchema.optional(),
+  sort: z.enum(LISTING_SORT_ORDERS).default("newest"),
+});
+
 export type ListingCreateInput = z.output<typeof listingCreateSchema>;
+export type ListingSellerCreateInput = z.output<
+  typeof listingSellerCreateSchema
+>;
 export type ListingRepositoryCreateInput = z.output<
   typeof listingRepositoryCreateSchema
 >;
 export type ListingUpdateInput = z.output<typeof listingUpdateSchema>;
+export type ListingSellerUpdateInput = z.output<
+  typeof listingSellerUpdateSchema
+>;
+export type ListingSortOrder = (typeof LISTING_SORT_ORDERS)[number];
+export type ListingListQueryInput = z.output<typeof listingListQuerySchema>;
