@@ -83,6 +83,14 @@ The category and listing modules define MongoDB document types, strict Zod creat
 
 The public listing creation schema does not accept `sellerId`. Future listing controllers must derive it from the verified Better Auth session (`request.auth.user.id`) when constructing trusted repository input, never from request bodies or query parameters. Listing updates cannot change `sellerId`.
 
+## Seller application workflow
+
+The seller application module uses the `sellerApplications` collection and Better Auth's existing singular `user` collection. Public submission data cannot set `userId`, status, or review fields; submission services take the applicant ID from the authenticated session. Future controllers must pass `request.auth` from the verified Better Auth session; the service derives identity and role from `request.auth.user`. Only admins may review applications, and an applicant cannot review their own application.
+
+Approval updates the pending application and the applicant's Better Auth `role` to `seller` in one MongoDB transaction. Rejection records the admin, review time, and required reason. The status update is conditional on the application still being pending, while a partial unique index allows only one pending application per user and permits resubmission after rejection. The service initializes indexes once before its first write or review operation; a failed index build prevents that operation and can be retried. Indexes are not created on every repository operation.
+
+The workflow requires MongoDB transaction support, such as a replica set or sharded cluster. It does not fall back to non-transactional writes; unsupported transactions fail rather than report a partial or atomic success. This foundation adds no API routes or controllers.
+
 ## Production checks
 
 ```text
