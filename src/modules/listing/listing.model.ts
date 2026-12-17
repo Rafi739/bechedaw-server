@@ -13,6 +13,7 @@ export type ProductCondition = (typeof PRODUCT_CONDITIONS)[number];
 export const LISTING_STATUSES = [
   "draft",
   "active",
+  "rejected",
   "sold",
   "archived",
 ] as const;
@@ -30,6 +31,9 @@ export type Listing = {
   images: string[];
   location: string;
   status: ListingStatus;
+  reviewedBy?: string | undefined;
+  reviewedAt?: Date | undefined;
+  rejectionReason?: string | undefined;
   createdAt: Date;
   updatedAt: Date;
 };

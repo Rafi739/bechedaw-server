@@ -17,7 +17,10 @@ import {
 import {
   listingCreateSchema,
   listingListQuerySchema,
+  listingModerationQueueQuerySchema,
+  listingApprovalInputSchema,
   listingRepositoryCreateSchema,
+  listingRejectionInputSchema,
   listingSellerUpdateSchema,
   listingUpdateSchema,
 } from "./listing.validation.js";
@@ -109,6 +112,42 @@ test("listing validation rejects invalid prices, IDs, empty fields, and URLs", (
     listingUpdateSchema.safeParse({ sellerId: "another-user" }).success,
     false,
   );
+  assert.deepEqual(listingApprovalInputSchema.parse(undefined), {});
+  assert.equal(
+    listingApprovalInputSchema.safeParse({
+      reviewedBy: "forged-admin",
+      reviewedAt: new Date(),
+    }).success,
+    false,
+  );
+  assert.equal(
+    listingRejectionInputSchema.safeParse({
+      rejectionReason: " ",
+    }).success,
+    false,
+  );
+  assert.equal(
+    listingRejectionInputSchema.safeParse({
+      rejectionReason:
+        "The listing does not provide enough information about the item.",
+      reviewedBy: "forged-admin",
+    }).success,
+    false,
+  );
+  assert.deepEqual(listingModerationQueueQuerySchema.parse({}), {
+    page: 1,
+    pageSize: 20,
+  });
+  assert.equal(
+    listingModerationQueueQuerySchema.safeParse({ status: "draft" }).success,
+    false,
+  );
+  assert.equal(
+    listingRejectionInputSchema.safeParse({
+      rejectionReason: "x".repeat(1001),
+    }).success,
+    false,
+  );
 });
 
 test("listing repository stores timestamps, queries by ID, and creates indexes", async () => {
@@ -187,6 +226,9 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
   await repository.findPublicById(insertedId);
   assert.deepEqual(lastFilter, { _id: insertedId, status: "active" });
 
+  await repository.findModerationById(insertedId);
+  assert.deepEqual(lastFilter, { _id: insertedId, status: "draft" });
+
   const categoryId = new ObjectId();
   publicItems = [
     {
@@ -225,6 +267,27 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
     totalPages: 3,
   });
 
+  const moderationPage = await repository.listModerationQueue(
+    listingModerationQueueQuerySchema.parse({
+      page: "2",
+      pageSize: "5",
+    }),
+  );
+  assert.deepEqual(lastFindFilter, { status: "draft" });
+  assert.deepEqual(lastCountFilter, { status: "draft" });
+  assert.deepEqual(lastFindOptions, {
+    sort: { createdAt: -1, _id: -1 },
+    skip: 5,
+    limit: 5,
+  });
+  assert.deepEqual(moderationPage, {
+    items: publicItems,
+    page: 2,
+    pageSize: 5,
+    totalItems: 21,
+    totalPages: 5,
+  });
+
   const wasUpdated = await repository.updateById(
     insertedId,
     listingUpdateSchema.parse({
@@ -251,21 +314,62 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
     false,
   );
 
+  matchedCount = 1;
   assert.equal(
     await repository.updateOwnedById(
       insertedId,
       "verified-seller-id",
       listingSellerUpdateSchema.parse({ title: "Seller update" }),
     ),
-    false,
+    true,
   );
   assert.deepEqual(lastUpdateFilter, {
     _id: insertedId,
     sellerId: "verified-seller-id",
+    status: { $in: ["draft", "active"] },
   });
   assert.equal(lastUpdate?.$set?.title, "Seller update");
-  assert.equal("status" in (lastUpdate?.$set ?? {}), false);
+  assert.equal(lastUpdate?.$set?.status, "draft");
   assert.equal("sellerId" in (lastUpdate?.$set ?? {}), false);
+  assert.deepEqual(lastUpdate?.$unset, {
+    reviewedBy: "",
+    reviewedAt: "",
+    rejectionReason: "",
+  });
+
+  const reviewedAt = new Date("2026-03-01T12:00:00.000Z");
+  matchedCount = 1;
+  assert.equal(
+    await repository.reviewDraftById(insertedId, {
+      status: "rejected",
+      reviewedBy: "verified-admin-id",
+      reviewedAt,
+      rejectionReason:
+        "The listing does not provide enough information about the item.",
+    }),
+    true,
+  );
+  assert.deepEqual(lastUpdateFilter, {
+    _id: insertedId,
+    status: "draft",
+  });
+  assert.deepEqual(lastUpdate?.$set, {
+    status: "rejected",
+    reviewedBy: "verified-admin-id",
+    reviewedAt,
+    updatedAt: reviewedAt,
+    rejectionReason:
+      "The listing does not provide enough information about the item.",
+  });
+  matchedCount = 0;
+  assert.equal(
+    await repository.reviewDraftById(insertedId, {
+      status: "active",
+      reviewedBy: "verified-admin-id",
+      reviewedAt: new Date(),
+    }),
+    false,
+  );
 
   assert.equal(
     await repository.deleteOwnedById(insertedId, "verified-seller-id"),
@@ -298,6 +402,10 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
     {
       index: { status: 1, price: 1, createdAt: -1 },
       options: { name: "listings_status_price_created" },
+    },
+    {
+      index: { status: 1, createdAt: -1 },
+      options: { name: "listings_status_created" },
     },
     {
       index: { title: "text", description: "text" },

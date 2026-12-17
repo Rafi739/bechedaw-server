@@ -87,6 +87,24 @@ function makeService(
     async getPublicById() {
       return listing;
     },
+    async listModerationQueue() {
+      return {
+        items: [],
+        page: 1,
+        pageSize: 20,
+        totalItems: 0,
+        totalPages: 0,
+      };
+    },
+    async getModerationDetail() {
+      return listing;
+    },
+    async approveModeration() {
+      return listing;
+    },
+    async rejectModeration() {
+      return listing;
+    },
     async create() {
       return listing;
     },

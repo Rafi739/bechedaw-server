@@ -11,6 +11,7 @@ import type {
 import type { Listing, ListingRecord } from "./listing.model.js";
 import type {
   ListingListQueryInput,
+  ListingModerationQueueQueryInput,
   ListingRepositoryCreateInput,
   ListingSellerUpdateInput,
   ListingSortOrder,
@@ -56,6 +57,10 @@ export interface ListingRepository {
   findBySlug(slug: string): Promise<ListingRecord | null>;
   findPublicById(id: ObjectId): Promise<ListingRecord | null>;
   listPublic(input: ListingListQueryInput): Promise<ListingPage>;
+  findModerationById(id: ObjectId): Promise<ListingRecord | null>;
+  listModerationQueue(
+    input: ListingModerationQueueQueryInput,
+  ): Promise<ListingPage>;
   updateById(id: ObjectId, patch: ListingUpdateInput): Promise<boolean>;
   updateOwnedById(
     id: ObjectId,
@@ -63,8 +68,25 @@ export interface ListingRepository {
     patch: ListingSellerUpdateInput,
   ): Promise<boolean>;
   deleteOwnedById(id: ObjectId, sellerId: string): Promise<boolean>;
+  reviewDraftById(
+    id: ObjectId,
+    update: ListingModerationUpdate,
+  ): Promise<boolean>;
   ensureIndexes(): Promise<void>;
 }
+
+export type ListingModerationUpdate =
+  | {
+      status: "active";
+      reviewedBy: string;
+      reviewedAt: Date;
+    }
+  | {
+      status: "rejected";
+      reviewedBy: string;
+      reviewedAt: Date;
+      rejectionReason: string;
+    };
 
 const listingIndexes = [
   {
@@ -82,6 +104,10 @@ const listingIndexes = [
   {
     index: { status: 1, price: 1, createdAt: -1 },
     options: { name: "listings_status_price_created" },
+  },
+  {
+    index: { status: 1, createdAt: -1 },
+    options: { name: "listings_status_created" },
   },
   {
     index: { title: "text", description: "text" },
@@ -144,6 +170,10 @@ export function createListingRepository(
       return collection.findOne({ _id: id, status: "active" });
     },
 
+    findModerationById(id: ObjectId): Promise<ListingRecord | null> {
+      return collection.findOne({ _id: id, status: "draft" });
+    },
+
     async listPublic(input: ListingListQueryInput): Promise<ListingPage> {
       const filter: Filter<Listing> = {
         status: "active",
@@ -156,6 +186,31 @@ export function createListingRepository(
         collection
           .find(filter, {
             sort: listingSorts[input.sort],
+            skip,
+            limit: input.pageSize,
+          })
+          .toArray(),
+        collection.countDocuments(filter),
+      ]);
+
+      return {
+        items,
+        page: input.page,
+        pageSize: input.pageSize,
+        totalItems,
+        totalPages: Math.ceil(totalItems / input.pageSize),
+      };
+    },
+
+    async listModerationQueue(
+      input: ListingModerationQueueQueryInput,
+    ): Promise<ListingPage> {
+      const filter: Filter<Listing> = { status: "draft" };
+      const skip = (input.page - 1) * input.pageSize;
+      const [items, totalItems] = await Promise.all([
+        collection
+          .find(filter, {
+            sort: { createdAt: -1, _id: -1 },
             skip,
             limit: input.pageSize,
           })
@@ -189,9 +244,18 @@ export function createListingRepository(
       sellerId: string,
       patch: ListingSellerUpdateInput,
     ): Promise<boolean> {
+      const updates = listingUpdates(patch);
+      updates.status = "draft";
       const result = await collection.updateOne(
-        { _id: id, sellerId },
-        { $set: listingUpdates(patch) },
+        { _id: id, sellerId, status: { $in: ["draft", "active"] } },
+        {
+          $set: updates,
+          $unset: {
+            reviewedBy: "",
+            reviewedAt: "",
+            rejectionReason: "",
+          },
+        },
       );
 
       return result.matchedCount > 0;
@@ -200,6 +264,29 @@ export function createListingRepository(
     async deleteOwnedById(id: ObjectId, sellerId: string): Promise<boolean> {
       const result = await collection.deleteOne({ _id: id, sellerId });
       return result.deletedCount > 0;
+    },
+
+    async reviewDraftById(
+      id: ObjectId,
+      update: ListingModerationUpdate,
+    ): Promise<boolean> {
+      const changes: Partial<Listing> = {
+        status: update.status,
+        reviewedBy: update.reviewedBy,
+        reviewedAt: update.reviewedAt,
+        updatedAt: update.reviewedAt,
+      };
+
+      if (update.status === "rejected") {
+        changes.rejectionReason = update.rejectionReason;
+      }
+
+      const result = await collection.updateOne(
+        { _id: id, status: "draft" },
+        { $set: changes },
+      );
+
+      return result.matchedCount > 0;
     },
 
     async ensureIndexes(): Promise<void> {

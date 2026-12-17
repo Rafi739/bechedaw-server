@@ -109,6 +109,25 @@ export const listingListQuerySchema = z.strictObject({
   sort: z.enum(LISTING_SORT_ORDERS).default("newest"),
 });
 
+export const listingModerationQueueQuerySchema =
+  listingListQuerySchema.pick({
+    page: true,
+    pageSize: true,
+  });
+
+export const listingApprovalInputSchema = z.preprocess(
+  (value: unknown) => (value === undefined ? {} : value),
+  z.strictObject({}),
+);
+
+export const listingRejectionInputSchema = z.strictObject({
+  rejectionReason: z
+    .string()
+    .trim()
+    .min(20, "rejectionReason must contain at least 20 characters")
+    .max(1000, "rejectionReason must be at most 1000 characters"),
+});
+
 export type ListingCreateInput = z.output<typeof listingCreateSchema>;
 export type ListingSellerCreateInput = z.output<
   typeof listingSellerCreateSchema
@@ -122,3 +141,9 @@ export type ListingSellerUpdateInput = z.output<
 >;
 export type ListingSortOrder = (typeof LISTING_SORT_ORDERS)[number];
 export type ListingListQueryInput = z.output<typeof listingListQuerySchema>;
+export type ListingModerationQueueQueryInput = z.output<
+  typeof listingModerationQueueQuerySchema
+>;
+export type ListingRejectionInput = z.output<
+  typeof listingRejectionInputSchema
+>;

@@ -71,7 +71,7 @@ npm run typecheck  Run TypeScript without emitting
 
 Better Auth is mounted at `/api/auth` using its supported Node handler. It uses the shared MongoDB database and the official MongoDB adapter. The JWT plugin is enabled. Its signing keys are stored by the adapter in MongoDB.
 
-New users receive the `buyer` role by default. The `role` field is not accepted as client input, so registration cannot self-assign `seller` or `admin`. Role changes and seller/admin workflows are not implemented yet. `CORS_ORIGINS` is also used as Better Auth's trusted-origin list.
+New users receive the `buyer` role by default. The `role` field is not accepted as client input, so registration cannot self-assign `seller` or `admin`. Role changes are restricted to trusted server-side workflows. `CORS_ORIGINS` is also used as Better Auth's trusted-origin list.
 
 Auth cookies use the `Secure` attribute in production and remain compatible with local HTTP development. Configure `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and `CORS_ORIGINS` for each environment. The auth instance is initialized on the first auth request and reuses the shared database connection; server startup still requires a successful MongoDB connection.
 
@@ -90,10 +90,16 @@ The listing module provides typed schemas and a repository for the existing `lis
 | `POST` | `/api/listings` | Authenticated sellers |
 | `PATCH` | `/api/listings/:id` | Authenticated owner-seller |
 | `DELETE` | `/api/listings/:id` | Authenticated owner-seller |
+| `GET` | `/api/admin/listings/moderation` | Authenticated admins |
+| `GET` | `/api/admin/listings/moderation/:id` | Authenticated admins |
+| `PATCH` | `/api/admin/listings/moderation/:id/approve` | Authenticated admins |
+| `PATCH` | `/api/admin/listings/moderation/:id/reject` | Authenticated admins |
 
 Public listing queries accept `page` (default `1`, maximum `1,000,000`), `pageSize` (default `20`, maximum `100`), `search` (title/description text search), `categoryId`, `condition`, and `sort` (`newest`, `price-asc`, or `price-desc`). Responses include `items` and pagination metadata (`page`, `pageSize`, `totalItems`, and `totalPages`). Invalid IDs and query values receive a validation error; listings that are not active are not exposed by public reads.
 
-Seller write routes require the verified Better Auth session and `seller` role. The seller ID comes only from `request.auth.user.id`; the strict request schemas reject client-supplied `sellerId` and `status`. New listings use the existing `draft` status, which keeps them private until a future trusted moderation workflow activates them. Sellers cannot change status or update/delete another seller's listing. Admin moderation endpoints are not included.
+Seller write routes require the verified Better Auth session and `seller` role. The seller ID comes only from `request.auth.user.id`; strict request schemas reject client-supplied `sellerId`, status, and moderation metadata. New listings use the `draft` status and stay private until an admin approves them. Sellers cannot choose status or moderation metadata, or update/delete another seller's listing. Editing a draft keeps it in the queue; editing an active listing resets it to `draft` and clears its previous review metadata so the changed content is reviewed again. Rejected, sold, and archived listings cannot be edited through `PATCH`.
+
+Admin moderation routes require the verified Better Auth session and `admin` role. The queue contains draft listings only and uses the same safe pagination bounds, ordered newest first. Detail lookup is limited to listings awaiting review. Approval transitions `draft` to `active`; rejection transitions `draft` to `rejected` and requires a trimmed reason of 20–1000 characters. Each decision stores the reviewer ID from `request.auth.user.id` and the review timestamp. Only `draft` listings can transition, so sold, archived, active, rejected, or already-reviewed listings cannot be moderated again. The conditional single-document update makes concurrent decisions atomic: only one can match `status: "draft"`; subsequent decisions receive a conflict. No multi-document transaction is needed.
 
 Listing slug uniqueness and text-search/filter indexes are initialized once before the service's first listing API operation; failures prevent the operation and may be retried. Indexes are not created on each repository operation. The category and listing repositories continue to expose explicit index methods for deployment migrations, and importing these modules does not connect to MongoDB.
 

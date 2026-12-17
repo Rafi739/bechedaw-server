@@ -1,7 +1,20 @@
 import type { RequestHandler } from "express";
+import type { ListingPage } from "./listing.repository.js";
 import type { ListingService } from "./listing.service.js";
 
 export type ListingServiceProvider = () => Promise<ListingService>;
+
+export function listingPageResponse(page: ListingPage) {
+  return {
+    items: page.items,
+    pagination: {
+      page: page.page,
+      pageSize: page.pageSize,
+      totalItems: page.totalItems,
+      totalPages: page.totalPages,
+    },
+  };
+}
 
 export function createListingController(
   getService: ListingServiceProvider,
@@ -10,15 +23,7 @@ export function createListingController(
     listPublic: (async (request, response, next) => {
       try {
         const page = await (await getService()).listPublic(request.query);
-        response.json({
-          items: page.items,
-          pagination: {
-            page: page.page,
-            pageSize: page.pageSize,
-            totalItems: page.totalItems,
-            totalPages: page.totalPages,
-          },
-        });
+        response.json(listingPageResponse(page));
       } catch (error) {
         next(error);
       }

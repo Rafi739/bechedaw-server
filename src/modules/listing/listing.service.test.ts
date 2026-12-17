@@ -80,7 +80,19 @@ function createRepository(
     async findPublicById() {
       return null;
     },
+    async findModerationById() {
+      return null;
+    },
     async listPublic(input) {
+      return {
+        items: [],
+        page: input.page,
+        pageSize: input.pageSize,
+        totalItems: 0,
+        totalPages: 0,
+      };
+    },
+    async listModerationQueue(input) {
       return {
         items: [],
         page: input.page,
@@ -98,8 +110,69 @@ function createRepository(
     async deleteOwnedById() {
       return false;
     },
+    async reviewDraftById() {
+      return false;
+    },
     async ensureIndexes() {},
     ...overrides,
+  };
+}
+
+function createModerationHarness(initialStatus: ListingRecord["status"] = "draft") {
+  let listing = makeRecord({ status: initialStatus });
+  const repository = createRepository({
+    async findById(id) {
+      return listing._id.equals(id) ? listing : null;
+    },
+    async findModerationById(id) {
+      return listing._id.equals(id) && listing.status === "draft"
+        ? listing
+        : null;
+    },
+    async listModerationQueue(input) {
+      const items = listing.status === "draft" ? [listing] : [];
+      const skip = (input.page - 1) * input.pageSize;
+      const pageItems = items.slice(skip, skip + input.pageSize);
+      return {
+        items: pageItems,
+        page: input.page,
+        pageSize: input.pageSize,
+        totalItems: items.length,
+        totalPages: Math.ceil(items.length / input.pageSize),
+      };
+    },
+    async listPublic(input) {
+      const items = listing.status === "active" ? [listing] : [];
+      const skip = (input.page - 1) * input.pageSize;
+      const pageItems = items.slice(skip, skip + input.pageSize);
+      return {
+        items: pageItems,
+        page: input.page,
+        pageSize: input.pageSize,
+        totalItems: items.length,
+        totalPages: Math.ceil(items.length / input.pageSize),
+      };
+    },
+    async reviewDraftById(id, update) {
+      if (!listing._id.equals(id) || listing.status !== "draft") {
+        return false;
+      }
+
+      listing = {
+        ...listing,
+        ...update,
+        updatedAt: update.reviewedAt,
+      };
+      return true;
+    },
+  });
+
+  return {
+    repository,
+    service: createListingService(repository),
+    get listing() {
+      return listing;
+    },
   };
 }
 
@@ -303,6 +376,9 @@ test("seller update uses session ownership and rejects protected fields", async 
   for (const input of [
     { status: "active" },
     { sellerId: "another-seller" },
+    { reviewedBy: "forged-admin" },
+    { reviewedAt: new Date() },
+    { rejectionReason: "forged moderation metadata" },
     {},
   ]) {
     await assert.rejects(
@@ -375,4 +451,227 @@ test("duplicate listing slugs return conflict and index failures block writes", 
   await indexService.create(validListing, seller);
   assert.equal(indexAttempts, 2);
   assert.equal(createCalls, 1);
+});
+
+test("admins can list and inspect only draft listings awaiting moderation", async () => {
+  const harness = createModerationHarness();
+  const admin = createSession("verified-admin-id", "admin");
+
+  const page = await harness.service.listModerationQueue(
+    { page: "1", pageSize: "5" },
+    admin,
+  );
+  assert.deepEqual(page.items, [harness.listing]);
+  assert.equal(page.totalItems, 1);
+
+  assert.equal(
+    await harness.service.getModerationDetail(
+      harness.listing._id.toHexString(),
+      admin,
+    ),
+    harness.listing,
+  );
+
+  const invalidQueue = createModerationHarness("rejected");
+  assert.equal(
+    (await invalidQueue.service.listModerationQueue({}, admin)).totalItems,
+    0,
+  );
+  await assert.rejects(
+    invalidQueue.service.getModerationDetail(
+      invalidQueue.listing._id.toHexString(),
+      admin,
+    ),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 404,
+  );
+});
+
+test("admin approval activates a draft and makes it visible through public reads", async () => {
+  const harness = createModerationHarness();
+  const admin = createSession("verified-admin-id", "admin");
+  const id = harness.listing._id.toHexString();
+
+  const approved = await harness.service.approveModeration(id, undefined, admin);
+  assert.equal(approved.status, "active");
+  assert.equal(approved.reviewedBy, admin.user.id);
+  assert.ok(approved.reviewedAt instanceof Date);
+  assert.equal(approved.rejectionReason, undefined);
+
+  const publicPage = await harness.service.listPublic({});
+  assert.deepEqual(publicPage.items, [approved]);
+});
+
+test("admin rejection requires a reason and rejected listings stay private", async () => {
+  const harness = createModerationHarness();
+  const admin = createSession("verified-admin-id", "admin");
+  const id = harness.listing._id.toHexString();
+  const validReason =
+    "The listing does not provide enough information about the item.";
+
+  for (const input of [
+    { rejectionReason: "" },
+    { rejectionReason: "Too short" },
+    { rejectionReason: validReason, reviewedBy: "forged-admin" },
+    { rejectionReason: validReason, status: "active" },
+  ]) {
+    await assert.rejects(
+      harness.service.rejectModeration(id, input, admin),
+      (error: unknown) =>
+        error instanceof HttpError && error.statusCode === 400,
+    );
+  }
+
+  const rejected = await harness.service.rejectModeration(
+    id,
+    { rejectionReason: validReason },
+    admin,
+  );
+  assert.equal(rejected.status, "rejected");
+  assert.equal(rejected.reviewedBy, admin.user.id);
+  assert.ok(rejected.reviewedAt instanceof Date);
+  assert.equal(rejected.rejectionReason, validReason);
+
+  const publicPage = await harness.service.listPublic({});
+  assert.deepEqual(publicPage.items, []);
+});
+
+test("only authenticated admins can use moderation services", async () => {
+  const harness = createModerationHarness();
+  const id = harness.listing._id.toHexString();
+  const rejection = {
+    rejectionReason:
+      "The listing does not provide enough information about the item.",
+  };
+
+  for (const session of [
+    null,
+    createSession("buyer-user-id", "buyer"),
+    createSession("seller-user-id", "seller"),
+  ]) {
+    const expectedStatus = session ? 403 : 401;
+    await assert.rejects(
+      harness.service.listModerationQueue({}, session),
+      (error: unknown) =>
+        error instanceof HttpError && error.statusCode === expectedStatus,
+    );
+    await assert.rejects(
+      harness.service.getModerationDetail(id, session),
+      (error: unknown) =>
+        error instanceof HttpError && error.statusCode === expectedStatus,
+    );
+    await assert.rejects(
+      harness.service.approveModeration(id, {}, session),
+      (error: unknown) =>
+        error instanceof HttpError && error.statusCode === expectedStatus,
+    );
+    await assert.rejects(
+      harness.service.rejectModeration(id, rejection, session),
+      (error: unknown) =>
+        error instanceof HttpError && error.statusCode === expectedStatus,
+    );
+  }
+});
+
+test("non-draft and already-reviewed listings cannot be approved or rejected", async () => {
+  const admin = createSession("verified-admin-id", "admin");
+  const rejection = {
+    rejectionReason:
+      "The listing does not provide enough information about the item.",
+  };
+
+  for (const status of [
+    "active",
+    "rejected",
+    "sold",
+    "archived",
+  ] as const) {
+    const harness = createModerationHarness(status);
+    const id = harness.listing._id.toHexString();
+    await assert.rejects(
+      harness.service.approveModeration(id, undefined, admin),
+      (error: unknown) =>
+        error instanceof HttpError && error.statusCode === 409,
+    );
+    await assert.rejects(
+      harness.service.rejectModeration(id, rejection, admin),
+      (error: unknown) =>
+        error instanceof HttpError && error.statusCode === 409,
+    );
+  }
+});
+
+test("concurrent moderation decisions have exactly one winner", async () => {
+  const harness = createModerationHarness();
+  const admin = createSession("verified-admin-id", "admin");
+  const id = harness.listing._id.toHexString();
+  const outcomes = await Promise.allSettled([
+    harness.service.approveModeration(id, undefined, admin),
+    harness.service.rejectModeration(
+      id,
+      {
+        rejectionReason:
+          "The listing does not provide enough information about the item.",
+      },
+      admin,
+    ),
+  ]);
+
+  assert.equal(
+    outcomes.filter((outcome) => outcome.status === "fulfilled").length,
+    1,
+  );
+  assert.equal(
+    outcomes.filter((outcome) => outcome.status === "rejected").length,
+    1,
+  );
+  assert.notEqual(harness.listing.status, "draft");
+});
+
+test("moderation rejects invalid IDs and forged decision metadata before writes", async () => {
+  let reviewCalls = 0;
+  const service = createListingService(
+    createRepository({
+      async reviewDraftById() {
+        reviewCalls += 1;
+        return true;
+      },
+    }),
+  );
+  const admin = createSession("verified-admin-id", "admin");
+
+  await assert.rejects(
+    service.getModerationDetail("invalid-id", admin),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 400,
+  );
+  await assert.rejects(
+    service.approveModeration("invalid-id", {}, admin),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 400,
+  );
+  await assert.rejects(
+    service.rejectModeration(
+      new ObjectId().toHexString(),
+      {
+        rejectionReason:
+          "The listing does not provide enough information about the item.",
+        reviewedBy: "forged-admin-id",
+      },
+      admin,
+    ),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 400,
+  );
+  await assert.rejects(
+    service.approveModeration(
+      new ObjectId().toHexString(),
+      { reviewedBy: "forged-admin-id" },
+      admin,
+    ),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 400,
+  );
+
+  assert.equal(reviewCalls, 0);
 });
