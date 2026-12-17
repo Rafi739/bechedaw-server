@@ -6,6 +6,7 @@ import { listingModerationRouter } from "../modules/listing/listing.moderation.r
 import { orderRouter } from "../modules/order/order.routes.js";
 import { sellerOrderRouter } from "../modules/order/seller-order.routes.js";
 import { paymentRouter } from "../modules/payment/payment.routes.js";
+import { userManagementRouter } from "../modules/user-management/user-management.routes.js";
 import {
   listingReviewRouter,
   reviewRouter,
@@ -19,6 +20,7 @@ apiRouter.use("/seller/orders", sellerOrderRouter);
 apiRouter.use("/payments", paymentRouter);
 apiRouter.use("/reviews", reviewRouter);
 apiRouter.use("/admin/dashboard", dashboardRouter);
+apiRouter.use("/admin/users", userManagementRouter);
 apiRouter.use("/listings", listingReviewRouter);
 apiRouter.use("/admin/listings/moderation", listingModerationRouter);
 apiRouter.use("/listings", listingRouter);

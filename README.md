@@ -67,7 +67,7 @@ npm test           Run database-free tests
 
 - `src/config`: validated environment and shared MongoDB connection
 - `src/middlewares`: centralized 404 and error handling
-- `src/modules`: feature modules for health, auth, category, listing, seller applications, orders, payments, reviews, and admin dashboard analytics
+- `src/modules`: feature modules for health, auth, category, listing, seller applications, orders, payments, reviews, admin dashboard analytics, and user management
 - `src/routes`: API route composition under `/api`
 - `src/types`: shared API types
 - `src/utils`: shared HTTP errors
@@ -123,6 +123,45 @@ The response is wrapped as `{ "overview": { ... } }` and contains:
 - `daily`: order counts, verified successful payment counts and amounts, and listing creation counts for the last seven UTC calendar days, including today. Missing dates are returned with zero values.
 
 The module uses MongoDB aggregation pipelines against the existing Better Auth `user`, `sellerApplications`, `listings`, `orders`, `reviews`, and `payments` collections; it does not fetch whole collections into application memory. Independent aggregation queries run concurrently. Date-query indexes for listing creation, order creation, and verified payment dates are initialized on the first dashboard request; index or aggregation errors use the central error handler and are not exposed to clients. Dashboard tests use injected collection ports and verify pipeline constraints, response mapping, authorization, empty results, missing dates, and safe errors; they do not prove aggregation performance or index use against production-sized MongoDB data.
+
+## Admin user management
+
+The admin user-management routes read and update the existing Better Auth `user` collection. Every endpoint requires a verified Better Auth session and the `admin` role; unauthenticated requests receive 401 and buyers/sellers receive 403.
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| `GET` | `/api/admin/users` | Admin; paginated search and role-filtered user list |
+| `GET` | `/api/admin/users/:id` | Admin; safe user profile |
+| `PATCH` | `/api/admin/users/:id/role` | Admin; change an eligible role |
+
+`GET /api/admin/users` supports `page` (default `1`, maximum `1,000,000`), `limit` (default `20`, maximum `100`), `search` (case-insensitive literal match against name or email, up to 100 characters), and `role` (`buyer`, `seller`, or `admin`). Results are ordered newest first with a stable ID tie-breaker. Account-status filtering is not exposed because the current Better Auth user schema has no supported account-status field.
+
+List responses contain `items` and pagination metadata:
+
+```json
+{
+  "items": [
+    {
+      "id": "64b64c2f0f7a4f2c8a9b1234",
+      "name": "Ayesha Rahman",
+      "email": "ayesha@example.test",
+      "role": "buyer",
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "emailVerified": true
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "totalItems": 1,
+    "totalPages": 1
+  }
+}
+```
+
+`GET /api/admin/users/:id` returns `{ "user": { ...safe profile fields... } }`. `PATCH /api/admin/users/:id/role` accepts only `{ "role": "buyer" | "seller" | "admin" }` and returns the updated safe profile. Additional fields such as email, password, verification state, and account status are rejected. Role updates condition on the current stored role. Admins cannot remove their own admin role. The endpoint cannot grant seller role; new seller roles remain exclusive to the existing approved seller-application workflow. Admins may revoke a seller role by changing it to buyer.
+
+The installed Better Auth version is 1.7.30, and the current auth configuration enables its JWT plugin but does not configure the admin/ban plugin or an account-ban field. Therefore, account suspension and suspension-status filtering are intentionally not implemented. Express authorization resolves sessions with `disableCookieCache: true`, so subsequent protected API requests see the current database role; this module does not revoke sessions or previously issued JWTs for external consumers.
 
 ## Order management
 
