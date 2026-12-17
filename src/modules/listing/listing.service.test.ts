@@ -119,6 +119,9 @@ function createRepository(
     async sellReservedListing() {
       return false;
     },
+    async addReviewRating() {
+      return false;
+    },
     async reviewDraftById() {
       return false;
     },

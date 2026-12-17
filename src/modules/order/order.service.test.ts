@@ -289,6 +289,9 @@ function createHarness(initialListing = makeListing()) {
       delete listing.orderReservationId;
       return true;
     },
+    async addReviewRating() {
+      return false;
+    },
     async reviewDraftById() {
       return false;
     },

@@ -32,6 +32,8 @@ export type Listing = {
   images: string[];
   location: string;
   status: ListingStatus;
+  averageRating?: number | undefined;
+  reviewCount?: number | undefined;
   reviewedBy?: string | undefined;
   reviewedAt?: Date | undefined;
   rejectionReason?: string | undefined;

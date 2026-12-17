@@ -1,6 +1,7 @@
 import type {
   ClientSession,
   CreateIndexesOptions,
+  Document,
   Filter,
   FindOptions,
   IndexSpecification,
@@ -38,7 +39,7 @@ export interface ListingCollectionPort {
   countDocuments(filter: Filter<Listing>): Promise<number>;
   updateOne(
     filter: Filter<Listing>,
-    update: UpdateFilter<Listing>,
+    update: UpdateFilter<Listing> | Document[],
     options?: { session?: ClientSession },
   ): Promise<{ matchedCount: number }>;
   deleteOne(filter: Filter<Listing>): Promise<{ deletedCount: number }>;
@@ -76,6 +77,7 @@ export interface ListingRepository {
   reserveForOrder(id: ObjectId, orderId: ObjectId): Promise<boolean>;
   releaseOrderReservation(id: ObjectId, orderId: ObjectId): Promise<boolean>;
   sellReservedListing(id: ObjectId, orderId: ObjectId): Promise<boolean>;
+  addReviewRating(id: ObjectId, rating: number): Promise<boolean>;
   reviewDraftById(
     id: ObjectId,
     update: ListingModerationUpdate,
@@ -338,6 +340,36 @@ export function createListingRepository(
         sessionOptions,
       );
 
+      return result.matchedCount > 0;
+    },
+
+    async addReviewRating(id, rating): Promise<boolean> {
+      const currentCount = { $ifNull: ["$reviewCount", 0] };
+      const nextCount = { $add: [currentCount, 1] };
+      const currentTotal = {
+        $multiply: [
+          { $ifNull: ["$averageRating", 0] },
+          currentCount,
+        ],
+      };
+      const result = await collection.updateOne(
+        { _id: id },
+        [
+          {
+            $set: {
+              reviewCount: nextCount,
+              averageRating: {
+                $divide: [
+                  { $add: [currentTotal, rating] },
+                  nextCount,
+                ],
+              },
+              updatedAt: new Date(),
+            },
+          },
+        ],
+        sessionOptions,
+      );
       return result.matchedCount > 0;
     },
 

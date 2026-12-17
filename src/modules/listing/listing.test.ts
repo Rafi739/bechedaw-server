@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { ObjectId } from "mongodb";
 import type {
   CreateIndexesOptions,
+  Document,
   Filter,
   FindOptions,
   IndexSpecification,
@@ -156,6 +157,7 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
   let lastFilter: Filter<Listing> | undefined;
   let lastUpdateFilter: Filter<Listing> | undefined;
   let lastUpdate: UpdateFilter<Listing> | undefined;
+  let lastPipeline: Document[] | undefined;
   let lastFindFilter: Filter<Listing> | undefined;
   let lastFindOptions: FindOptions | undefined;
   let lastCountFilter: Filter<Listing> | undefined;
@@ -193,7 +195,11 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
     },
     async updateOne(filter, update) {
       lastUpdateFilter = filter;
-      lastUpdate = update;
+      if (Array.isArray(update)) {
+        lastPipeline = update;
+      } else {
+        lastUpdate = update;
+      }
       return { matchedCount };
     },
     async deleteOne(filter) {
@@ -412,6 +418,39 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
     orderReservationId: orderId,
   });
   assert.deepEqual(lastUpdate?.$unset, { orderReservationId: "" });
+
+  assert.equal(await repository.addReviewRating(insertedId, 4), true);
+  assert.deepEqual(lastUpdateFilter, { _id: insertedId });
+  assert.equal(Array.isArray(lastPipeline), true);
+  const ratingPipelineSet = lastPipeline?.[0]?.$set;
+  assert.ok(
+    typeof ratingPipelineSet === "object" && ratingPipelineSet !== null,
+  );
+  assert.deepEqual(ratingPipelineSet.reviewCount, {
+    $add: [{ $ifNull: ["$reviewCount", 0] }, 1],
+  });
+  assert.deepEqual(ratingPipelineSet.averageRating, {
+    $divide: [
+      {
+        $add: [
+          {
+            $multiply: [
+              { $ifNull: ["$averageRating", 0] },
+              { $ifNull: ["$reviewCount", 0] },
+            ],
+          },
+          4,
+        ],
+      },
+      { $add: [{ $ifNull: ["$reviewCount", 0] }, 1] },
+    ],
+  });
+  assert.ok(ratingPipelineSet.updatedAt instanceof Date);
+  assert.deepEqual(Object.keys(ratingPipelineSet).sort(), [
+    "averageRating",
+    "reviewCount",
+    "updatedAt",
+  ]);
 
   assert.equal(await repository.sellReservedListing(insertedId, orderId), true);
   assert.equal(lastUpdate?.$set?.status, "sold");

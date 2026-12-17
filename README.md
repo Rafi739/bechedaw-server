@@ -67,7 +67,7 @@ npm test           Run database-free tests
 
 - `src/config`: validated environment and shared MongoDB connection
 - `src/middlewares`: centralized 404 and error handling
-- `src/modules`: feature modules for health, auth, category, listing, seller applications, orders, and payments
+- `src/modules`: feature modules for health, auth, category, listing, seller applications, orders, payments, and reviews
 - `src/routes`: API route composition under `/api`
 - `src/types`: shared API types
 - `src/utils`: shared HTTP errors
@@ -157,6 +157,29 @@ The success redirect and IPN must pass SSLCommerz's signed callback check and se
 Payment initialization and callback writes require MongoDB transaction support (replica set or sharded cluster). A process interruption after reserving the pending payment but before saving the provider URL can leave an in-progress payment requiring operational reconciliation; the module does not automatically retry that provider request. If a verified provider success arrives after an order has become ineligible, the payment and order are recorded for review rather than silently fulfilling the order; this foundation does not implement refunds or manual reconciliation endpoints. Buyer cancellation and seller rejection are blocked after an order is marked paid.
 
 Payment tests inject provider responses and in-memory repositories; they do not prove live SSLCommerz credentials, actual provider callback delivery/signatures, or MongoDB transaction/concurrency behavior. Complete sandbox-to-production verification with real provider accounts and a replica-set deployment before enabling live checkout.
+
+## Reviews
+
+The review module lets a buyer leave one review for an order after it reaches `delivered`. The service derives the buyer from the verified Better Auth session and derives listing and seller IDs from the stored order and listing. The request schema accepts only `orderId`, `rating` (integer from 1 to 5), and a trimmed `comment` (1–2,000 characters); additional fields such as `buyerId`, `sellerId`, and `listingId` are rejected. Buyers cannot review their own listings.
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| `POST` | `/api/reviews` | Authenticated buyer; create one review for a delivered order |
+| `GET` | `/api/listings/:id/reviews` | Public; list reviews for active, unreserved or sold listings |
+
+Create a review with:
+
+```json
+{
+  "orderId": "64b64c2f0f7a4f2c8a9b1234",
+  "rating": 5,
+  "comment": "Accurately described and in great condition."
+}
+```
+
+The public listing route accepts `page` (default `1`, maximum `1,000,000`) and `pageSize` (default `20`, maximum `100`). Reviews remain viewable after a listing is sold, which is necessary because reviews can only be created after delivery; active listings with an outstanding order reservation and non-public draft/rejected/archived listings are not exposed through this endpoint. Its response contains `items` and pagination metadata. Public review items include the review ID, rating, comment, reviewer display name, and creation time; buyer/seller IDs, order ID, and email are not returned. Reviews are ordered newest first with a stable ID tie-breaker.
+
+Review creation inserts the review and updates the listing's `averageRating` and `reviewCount` in one MongoDB transaction using the same client session. A unique index on `orderId` prevents concurrent duplicate reviews; listing and buyer indexes support review lookup. Index creation is initialized before review operations. The transaction requires MongoDB transaction support (a replica set or sharded cluster); there is deliberately no non-transactional fallback. The unit tests use injected repositories and an in-memory transactional harness to test service behavior, rollback, and competing requests, but they do not prove real MongoDB transaction isolation or index behavior. Validate those guarantees against a replica-set integration environment before production use.
 
 ## Seller application workflow
 
