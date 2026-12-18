@@ -39,6 +39,8 @@ The server connects to MongoDB and verifies the connection with a ping before li
 | `BETTER_AUTH_URL` | — | Backend base URL used by Better Auth; required |
 | `BETTER_AUTH_SECRET` | — | Private Better Auth encryption/signing secret; at least 32 characters |
 | `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed frontend origins; must be explicit in production |
+| `GEMINI_API_KEY` | — | Optional private Google Gemini API key; required to enable the shopping assistant |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model used by the backend shopping assistant |
 | `SSLCOMMERZ_STORE_ID` | — | SSLCommerz store ID; required with the password and callback base URL to enable payments |
 | `SSLCOMMERZ_STORE_PASSWORD` | — | Private SSLCommerz store password; keep it in `.env` or deployment secrets |
 | `SSLCOMMERZ_SANDBOX` | `true` | `true` uses SSLCommerz sandbox; set `false` only with production credentials |
@@ -80,7 +82,40 @@ New users receive the `buyer` role by default. The `role` field is not accepted 
 
 Auth cookies use the `Secure` attribute in production and remain compatible with local HTTP development. Configure `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and `CORS_ORIGINS` for each environment. The auth instance is initialized on the first auth request and reuses the shared database connection; server startup still requires a successful MongoDB connection.
 
-AI integrations are intentionally out of scope for this foundation.
+## Gemini shopping assistant
+
+`POST /api/ai/assistant` accepts a single strict JSON field, `message` (trimmed, 1–1,000 characters); conversation history and client-provided listing data are not accepted. The API key remains on the backend in `GEMINI_API_KEY`; configure `GEMINI_MODEL` to select a different Gemini model. Leaving the key blank disables the feature and requests receive HTTP 503.
+
+Example request:
+
+```json
+{
+  "message": "I'm looking for a used camera in Dhaka."
+}
+```
+
+Successful responses have this structure:
+
+```json
+{
+  "answer": "I found a few options that may fit.",
+  "recommendations": [
+    {
+      "id": "64b64c2f0f7a4f2c8a9b1234",
+      "title": "Used camera",
+      "price": 250,
+      "condition": "good",
+      "location": "Dhaka"
+    }
+  ]
+}
+```
+
+The assistant searches through the existing public listing service, which limits results to active, unreserved listings. Gemini receives at most eight sanitized listing snapshots without seller or buyer identity and selects listings by ID. IDs are checked against those exact database results, duplicate and unknown IDs are discarded, and returned listing details are always reconstructed from the database. Gemini's generated prose is never returned: the server supplies the `answer`, so product names, prices, availability, sellers, and marketplace policy cannot be asserted from generated text. If there are no selected public listings, the API responds with an empty `recommendations` array and clearly states that no matches were found. Provider failures return a generic server error without exposing provider details.
+
+The endpoint is limited to 20 requests per IP address per 15-minute window and returns HTTP 429 when the limit is exceeded. This in-memory limit is per server process; multi-instance deployments should also use a shared gateway or distributed limiter. Proxy trust is disabled by default, so forwarded headers such as `X-Forwarded-For` do not affect client IPs. Requests arriving through a reverse proxy will therefore share the proxy connection's IP unless trust is explicitly configured for known proxy addresses/hops in a future deployment-specific change; do not trust arbitrary forwarded headers.
+
+The backend uses Google's official `@google/genai` SDK. Keep `GEMINI_API_KEY` in server environment/deployment secrets only; `.env.example` contains a blank placeholder.
 
 ## Category and listing modules
 

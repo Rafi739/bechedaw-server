@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { shoppingAssistantRouter } from "../modules/ai-assistant/assistant.routes.js";
 import { dashboardRouter } from "../modules/admin-dashboard/dashboard.routes.js";
 import { categoryRouter } from "../modules/category/category.routes.js";
 import { healthRouter } from "../modules/health/health.routes.js";
@@ -20,6 +21,7 @@ import {
 export const apiRouter = Router();
 
 apiRouter.use("/health", healthRouter);
+apiRouter.use("/ai/assistant", shoppingAssistantRouter);
 apiRouter.use("/categories", categoryRouter);
 apiRouter.use("/orders", orderRouter);
 apiRouter.use("/seller/orders", sellerOrderRouter);

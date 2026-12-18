@@ -59,6 +59,8 @@ const envSchema = z
     BETTER_AUTH_URL: z.string().url(),
     BETTER_AUTH_SECRET: z.string().min(32),
     CORS_ORIGINS: z.string().optional(),
+    GEMINI_API_KEY: optionalEnvValue,
+    GEMINI_MODEL: z.string().trim().min(1).default("gemini-2.5-flash"),
     SSLCOMMERZ_STORE_ID: optionalEnvValue,
     SSLCOMMERZ_STORE_PASSWORD: optionalEnvValue,
     SSLCOMMERZ_SANDBOX: z
