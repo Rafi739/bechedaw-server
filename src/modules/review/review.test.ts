@@ -63,6 +63,45 @@ test("review repository creates unique order and listing/buyer indexes", async (
   );
 });
 
+test("review repository detects listing history by indexed listing ID", async () => {
+  const listingId = new ObjectId();
+  let actualFilter: unknown;
+  const review: ReviewRecord = {
+    _id: new ObjectId(),
+    orderId: new ObjectId(),
+    listingId,
+    buyerId: "buyer-1",
+    sellerId: "seller-1",
+    reviewerName: "Buyer",
+    rating: 5,
+    comment: "Good item.",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+  const collection: ReviewCollectionPort = {
+    async insertOne() {
+      return { insertedId: review._id };
+    },
+    async findOne(filter) {
+      actualFilter = filter;
+      return review;
+    },
+    find() {
+      return { async toArray() { return []; } };
+    },
+    async countDocuments() {
+      return 0;
+    },
+    async createIndex() {
+      return "index";
+    },
+  };
+  const repository = createReviewRepository(collection);
+
+  assert.equal(await repository.hasHistoryForListing(listingId), true);
+  assert.deepEqual(actualFilter, { listingId });
+});
+
 test("review repository applies bounded pagination and stable newest-first ordering", async () => {
   const listingId = new ObjectId();
   const expected: ReviewRecord[] = [];

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { resolveHost } from "./runtime-settings.js";
 
 const corsOriginSchema = z
   .string()
@@ -44,7 +45,7 @@ const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-    HOST: z.string().trim().min(1).default("127.0.0.1"),
+    HOST: z.string().trim().min(1).optional(),
     MONGODB_URI: z
       .string()
       .trim()
@@ -138,7 +139,11 @@ const envSchema = z
         message: "must use HTTPS in production",
       });
     }
-  });
+  })
+  .transform((values) => ({
+    ...values,
+    HOST: resolveHost(values.NODE_ENV, values.HOST),
+  }));
 
 const parsedEnv = envSchema.safeParse(process.env);
 

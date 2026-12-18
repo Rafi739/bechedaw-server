@@ -135,6 +135,9 @@ function createHarness(
       async findByOrder(orderId) {
         return target.reviews.find((review) => review.orderId.equals(orderId)) ?? null;
       },
+      async hasHistoryForListing(listingId) {
+        return target.reviews.some((review) => review.listingId.equals(listingId));
+      },
       async listByListing(listingId, input): Promise<ReviewPage> {
         const matching = target.reviews
           .filter((review) => review.listingId.equals(listingId))
@@ -218,6 +221,9 @@ function createHarness(
     },
     async findByOrder(orderId) {
       return makeReviewRepository(state).findByOrder(orderId);
+    },
+    async hasHistoryForListing(listingId) {
+      return makeReviewRepository(state).hasHistoryForListing(listingId);
     },
     async listByListing(listingId, input) {
       return makeReviewRepository(state).listByListing(listingId, input);

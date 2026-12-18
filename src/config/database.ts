@@ -1,5 +1,6 @@
 import { MongoClient, type Db } from "mongodb";
 import { env } from "./env.js";
+import { createMongoClientOptions } from "./runtime-settings.js";
 
 let client: MongoClient | undefined;
 let databasePromise: Promise<Db> | undefined;
@@ -15,9 +16,10 @@ export function getDatabase(): Promise<Db> {
     return databasePromise;
   }
 
-  const nextClient = new MongoClient(env.MONGODB_URI, {
-    serverSelectionTimeoutMS: 5000,
-  });
+  const nextClient = new MongoClient(
+    env.MONGODB_URI,
+    createMongoClientOptions(env.NODE_ENV),
+  );
   client = nextClient;
   databasePromise = nextClient
     .connect()

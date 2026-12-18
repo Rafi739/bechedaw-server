@@ -42,7 +42,10 @@ export interface ListingCollectionPort {
     update: UpdateFilter<Listing> | Document[],
     options?: { session?: ClientSession },
   ): Promise<{ matchedCount: number }>;
-  deleteOne(filter: Filter<Listing>): Promise<{ deletedCount: number }>;
+  deleteOne(
+    filter: Filter<Listing>,
+    options?: { session?: ClientSession },
+  ): Promise<{ deletedCount: number }>;
   createIndex(
     index: IndexSpecification,
     options?: CreateIndexesOptions,
@@ -290,11 +293,15 @@ export function createListingRepository(
     },
 
     async deleteOwnedById(id: ObjectId, sellerId: string): Promise<boolean> {
-      const result = await collection.deleteOne({
-        _id: id,
-        sellerId,
-        orderReservationId: { $exists: false },
-      });
+      const result = await collection.deleteOne(
+        {
+          _id: id,
+          sellerId,
+          status: { $ne: "sold" },
+          orderReservationId: { $exists: false },
+        },
+        sessionOptions,
+      );
       return result.deletedCount > 0;
     },
 

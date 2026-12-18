@@ -157,6 +157,9 @@ test("order repository scopes reads, paginates, transitions conditionally, and c
   };
   const repository = createOrderRepository(collection);
 
+  assert.equal(await repository.hasHistoryForListing(listingId), true);
+  assert.deepEqual(lastFindFilter, { listingId });
+
   await repository.create(id, {
     buyerId: item.buyerId,
     sellerId: item.sellerId,

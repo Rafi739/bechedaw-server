@@ -1,14 +1,29 @@
-import { MongoServerError, type ObjectId } from "mongodb";
+import {
+  MongoServerError,
+  type Db,
+  type MongoClient,
+  type ObjectId,
+} from "mongodb";
 import type { AuthSession } from "../auth/auth.types.js";
 import { isUserRole } from "../auth/roles.js";
 import { mongoObjectIdSchema } from "../shared/validation.js";
 import { HttpError } from "../../utils/http-error.js";
-import type { ListingRecord } from "./listing.model.js";
+import type { Listing, ListingRecord } from "./listing.model.js";
 import {
-  getListingRepository,
+  createListingRepository,
   type ListingPage,
   type ListingRepository,
 } from "./listing.repository.js";
+import type { Order } from "../order/order.model.js";
+import {
+  createOrderRepository,
+  type OrderRepository,
+} from "../order/order.repository.js";
+import type { Review } from "../review/review.model.js";
+import {
+  createReviewRepository,
+  type ReviewRepository,
+} from "../review/review.repository.js";
 import {
   listingApprovalInputSchema,
   listingSellerIdSchema,
@@ -57,6 +72,18 @@ export interface ListingService {
   ): Promise<void>;
 }
 
+export interface ListingDeletionTransactionRepositories {
+  listings: Pick<ListingRepository, "findById" | "deleteOwnedById">;
+  orders: Pick<OrderRepository, "hasHistoryForListing">;
+  reviews: Pick<ReviewRepository, "hasHistoryForListing">;
+}
+
+export type ListingDeletionTransactionRunner = <Result extends object>(
+  operation: (
+    transaction: ListingDeletionTransactionRepositories,
+  ) => Promise<Result>,
+) => Promise<Result>;
+
 function assertSeller(
   seller: AuthSession | null | undefined,
 ): asserts seller is AuthSession {
@@ -103,6 +130,13 @@ function isDuplicateSlug(error: unknown): boolean {
   );
 }
 
+function isTransactionConflict(error: unknown): boolean {
+  return (
+    error instanceof MongoServerError &&
+    (error.code === 112 || error.hasErrorLabel("TransientTransactionError"))
+  );
+}
+
 async function mapDuplicateSlug<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
@@ -117,6 +151,7 @@ async function mapDuplicateSlug<T>(operation: () => Promise<T>): Promise<T> {
 
 export function createListingService(
   repository: ListingRepository,
+  runDeletionTransaction: ListingDeletionTransactionRunner,
 ): ListingService {
   let indexInitialization: Promise<void> | undefined;
 
@@ -299,14 +334,94 @@ export function createListingService(
 
       await ensureIndexesInitialized();
 
-      const deleted = await repository.deleteOwnedById(
-        listingId,
-        seller.user.id,
-      );
-      if (!deleted) {
-        throw new HttpError(404, "Listing not found");
+      try {
+        await runDeletionTransaction(async (transaction) => {
+          const listing = await transaction.listings.findById(listingId);
+          if (!listing || listing.sellerId !== seller.user.id) {
+            throw new HttpError(404, "Listing not found");
+          }
+
+          if (
+            listing.status === "sold" ||
+            listing.orderReservationId !== undefined
+          ) {
+            throw new HttpError(409, "Listing cannot be deleted");
+          }
+
+          const hasOrderHistory =
+            await transaction.orders.hasHistoryForListing(listingId);
+          const hasReviewHistory =
+            await transaction.reviews.hasHistoryForListing(listingId);
+          if (hasOrderHistory || hasReviewHistory) {
+            throw new HttpError(409, "Listing cannot be deleted");
+          }
+
+          const deleted = await transaction.listings.deleteOwnedById(
+            listingId,
+            seller.user.id,
+          );
+          if (!deleted) {
+            throw new HttpError(409, "Listing cannot be deleted");
+          }
+
+          return { deleted: true };
+        });
+      } catch (error) {
+        if (isTransactionConflict(error)) {
+          throw new HttpError(409, "Listing cannot be deleted");
+        }
+        throw error;
       }
     },
+  };
+}
+
+export function createMongoListingDeletionTransactionRunner(
+  client: MongoClient,
+  database: Db,
+): ListingDeletionTransactionRunner {
+  const listingCollection = database.collection<Listing>("listings");
+  const orderCollection = database.collection<Order>("orders");
+  const reviewCollection = database.collection<Review>("reviews");
+  const orders = createOrderRepository(orderCollection);
+  const reviews = createReviewRepository(reviewCollection);
+  let historyIndexesInitialization: Promise<void> | undefined;
+
+  return async function runDeletionTransaction<Result extends object>(
+    operation: (
+      transaction: ListingDeletionTransactionRepositories,
+    ) => Promise<Result>,
+  ): Promise<Result> {
+    if (!historyIndexesInitialization) {
+      historyIndexesInitialization = Promise.all([
+        orders.ensureIndexes(),
+        reviews.ensureIndexes(),
+      ])
+        .then(() => undefined)
+        .catch((error: unknown) => {
+          historyIndexesInitialization = undefined;
+          throw error;
+        });
+    }
+    await historyIndexesInitialization;
+
+    const session = client.startSession();
+
+    try {
+      const result = await session.withTransaction(async () =>
+        operation({
+          listings: createListingRepository(listingCollection, session),
+          orders: createOrderRepository(orderCollection, session),
+          reviews: createReviewRepository(reviewCollection, session),
+        }),
+      );
+      if (result === undefined) {
+        throw new Error("MongoDB transaction completed without a result.");
+      }
+      return result;
+    } finally {
+      await session.endSession();
+    }
   };
 }
 
@@ -315,7 +430,13 @@ type ListingServiceInstance = ReturnType<typeof createListingService>;
 let listingServicePromise: Promise<ListingServiceInstance> | undefined;
 
 async function initializeListingService(): Promise<ListingServiceInstance> {
-  return createListingService(await getListingRepository());
+  const { getDatabase } = await import("../../config/database.js");
+  const database = await getDatabase();
+
+  return createListingService(
+    createListingRepository(database.collection<Listing>("listings")),
+    createMongoListingDeletionTransactionRunner(database.client, database),
+  );
 }
 
 export function getListingService(): Promise<ListingServiceInstance> {

@@ -63,6 +63,7 @@ export interface OrderRepository {
     input: OrderCreateDocumentInput,
   ): Promise<void>;
   findById(id: ObjectId): Promise<OrderRecord | null>;
+  hasHistoryForListing(listingId: ObjectId): Promise<boolean>;
   findByParticipant(
     id: ObjectId,
     participantId: string,
@@ -204,6 +205,12 @@ export function createOrderRepository(
 
     findById(id): Promise<OrderRecord | null> {
       return collection.findOne({ _id: id }, sessionOptions);
+    },
+
+    async hasHistoryForListing(listingId): Promise<boolean> {
+      return (
+        (await collection.findOne({ listingId }, sessionOptions)) !== null
+      );
     },
 
     findByParticipant(id, participantId): Promise<OrderRecord | null> {

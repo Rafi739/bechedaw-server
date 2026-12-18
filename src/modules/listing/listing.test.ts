@@ -390,6 +390,7 @@ test("listing repository stores timestamps, queries by ID, and creates indexes",
   assert.deepEqual(lastDeleteFilter, {
     _id: insertedId,
     sellerId: "verified-seller-id",
+    status: { $ne: "sold" },
     orderReservationId: { $exists: false },
   });
   deletedCount = 0;

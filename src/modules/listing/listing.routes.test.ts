@@ -5,6 +5,7 @@ import express from "express";
 import { ObjectId } from "mongodb";
 import { test } from "node:test";
 import { errorHandler } from "../../middlewares/error-handler.js";
+import { HttpError } from "../../utils/http-error.js";
 import {
   createRequireAuth,
 } from "../auth/auth.middleware.js";
@@ -264,6 +265,30 @@ test("guest and buyer cannot create, update, or delete listings", async () => {
   );
 
   assert.equal(serviceCalls, 0);
+});
+
+test("seller receives a safe conflict response when listing deletion is blocked", async () => {
+  const listingId = new ObjectId().toHexString();
+  const service = makeService({
+    async delete() {
+      throw new HttpError(409, "Listing cannot be deleted");
+    },
+  });
+
+  await withListingServer(
+    createSession("verified-seller-id", "seller"),
+    service,
+    async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/listings/${listingId}`, {
+        method: "DELETE",
+      });
+
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), {
+        error: { message: "Listing cannot be deleted" },
+      });
+    },
+  );
 });
 
 test("seller create controller passes the verified request session to the service", async () => {

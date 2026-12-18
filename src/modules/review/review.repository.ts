@@ -53,6 +53,7 @@ export interface ReviewPage {
 export interface ReviewRepository {
   create(id: ObjectId, input: ReviewCreateDocumentInput): Promise<void>;
   findByOrder(orderId: ObjectId): Promise<ReviewRecord | null>;
+  hasHistoryForListing(listingId: ObjectId): Promise<boolean>;
   listByListing(
     listingId: ObjectId,
     input: ReviewListQueryInput,
@@ -100,6 +101,12 @@ export function createReviewRepository(
 
     findByOrder(orderId): Promise<ReviewRecord | null> {
       return collection.findOne({ orderId }, sessionOptions);
+    },
+
+    async hasHistoryForListing(listingId): Promise<boolean> {
+      return (
+        (await collection.findOne({ listingId }, sessionOptions)) !== null
+      );
     },
 
     async listByListing(listingId, input): Promise<ReviewPage> {

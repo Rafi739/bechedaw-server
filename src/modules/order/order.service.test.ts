@@ -105,6 +105,9 @@ function createHarness(initialListing = makeListing()) {
     async findById(id) {
       return orders.find((order) => order._id.equals(id)) ?? null;
     },
+    async hasHistoryForListing(listingId) {
+      return orders.some((order) => order.listingId.equals(listingId));
+    },
     async findByParticipant(id, participantId) {
       return (
         orders.find(

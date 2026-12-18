@@ -5,7 +5,10 @@ import { HttpError } from "../../utils/http-error.js";
 import type { AuthSession } from "../auth/auth.types.js";
 import type { ListingRecord } from "./listing.model.js";
 import type { ListingRepository } from "./listing.repository.js";
-import { createListingService } from "./listing.service.js";
+import {
+  createListingService,
+  type ListingDeletionTransactionRunner,
+} from "./listing.service.js";
 
 const validListing = {
   title: "Used camera",
@@ -130,6 +133,34 @@ function createRepository(
   };
 }
 
+function createService(
+  repository: ListingRepository,
+  options: {
+    hasOrderHistory?: boolean;
+    hasReviewHistory?: boolean;
+    runDeletionTransaction?: ListingDeletionTransactionRunner;
+  } = {},
+) {
+  const runDeletionTransaction =
+    options.runDeletionTransaction ??
+    (async (operation) =>
+      operation({
+        listings: repository,
+        orders: {
+          async hasHistoryForListing() {
+            return options.hasOrderHistory ?? false;
+          },
+        },
+        reviews: {
+          async hasHistoryForListing() {
+            return options.hasReviewHistory ?? false;
+          },
+        },
+      }));
+
+  return createListingService(repository, runDeletionTransaction);
+}
+
 function createModerationHarness(initialStatus: ListingRecord["status"] = "draft") {
   let listing = makeRecord({ status: initialStatus });
   const repository = createRepository({
@@ -181,7 +212,7 @@ function createModerationHarness(initialStatus: ListingRecord["status"] = "draft
 
   return {
     repository,
-    service: createListingService(repository),
+    service: createService(repository),
     get listing() {
       return listing;
     },
@@ -206,7 +237,7 @@ test("public listing queries validate safe pagination and allowlisted filters", 
       indexCalls += 1;
     },
   });
-  const service = createListingService(repository);
+  const service = createService(repository);
 
   const result = await service.listPublic({
     page: "2",
@@ -253,7 +284,7 @@ test("public listing queries validate safe pagination and allowlisted filters", 
 test("public detail lookup validates IDs and returns only repository-approved results", async () => {
   const listing = makeRecord({ status: "active" });
   let actualId: ObjectId | undefined;
-  const service = createListingService(
+  const service = createService(
     createRepository({
       async findPublicById(id) {
         actualId = id;
@@ -274,7 +305,7 @@ test("public detail lookup validates IDs and returns only repository-approved re
       error instanceof HttpError && error.statusCode === 400,
   );
 
-  const missing = createListingService(createRepository());
+  const missing = createService(createRepository());
   await assert.rejects(
     missing.getPublicById(listing._id.toHexString()),
     (error: unknown) =>
@@ -303,7 +334,7 @@ test("seller creation derives sellerId and draft status from trusted context", a
       indexCalls += 1;
     },
   });
-  const service = createListingService(repository);
+  const service = createService(repository);
 
   const result = await service.create(validListing, seller);
   assert.equal(result, createdListing);
@@ -315,7 +346,7 @@ test("seller creation derives sellerId and draft status from trusted context", a
 test("seller creation rejects client-supplied identity and moderation status", async () => {
   let createCalls = 0;
   let indexCalls = 0;
-  const service = createListingService(
+  const service = createService(
     createRepository({
       async create() {
         createCalls += 1;
@@ -344,7 +375,7 @@ test("seller creation rejects client-supplied identity and moderation status", a
 });
 
 test("seller writes require an authenticated seller role", async () => {
-  const service = createListingService(createRepository());
+  const service = createService(createRepository());
 
   await assert.rejects(
     service.create(validListing, null),
@@ -363,7 +394,7 @@ test("seller update uses session ownership and rejects protected fields", async 
   const listing = makeRecord({ sellerId: seller.user.id });
   let updateSellerId: string | undefined;
   let updatePatch: Parameters<ListingRepository["updateOwnedById"]>[2] | undefined;
-  const service = createListingService(
+  const service = createService(
     createRepository({
       async updateOwnedById(_id, sellerId, patch) {
         updateSellerId = sellerId;
@@ -404,7 +435,7 @@ test("seller update uses session ownership and rejects protected fields", async 
 test("seller update and delete conceal listings not owned by the session user", async () => {
   const seller = createSession("verified-seller-id", "seller");
   const listingId = new ObjectId();
-  const service = createListingService(createRepository());
+  const service = createService(createRepository());
 
   await assert.rejects(
     service.update(listingId.toHexString(), { title: "Not mine" }, seller),
@@ -418,6 +449,230 @@ test("seller update and delete conceal listings not owned by the session user", 
   );
 });
 
+test("seller cannot delete sold or reserved listings", async () => {
+  const seller = createSession("verified-seller-id", "seller");
+
+  for (const listing of [
+    makeRecord({ status: "sold" }),
+    makeRecord({ status: "active", orderReservationId: new ObjectId() }),
+  ]) {
+    let deleteCalls = 0;
+    const service = createService(
+      createRepository({
+        async findById() {
+          return listing;
+        },
+        async deleteOwnedById() {
+          deleteCalls += 1;
+          return true;
+        },
+      }),
+    );
+
+    await assert.rejects(
+      service.delete(listing._id.toHexString(), seller),
+      (error: unknown) =>
+        error instanceof HttpError && error.statusCode === 409,
+    );
+    assert.equal(deleteCalls, 0);
+  }
+});
+
+test("seller cannot delete listings with order or review history", async () => {
+  const seller = createSession("verified-seller-id", "seller");
+  const listing = makeRecord({ status: "active" });
+
+  for (const history of [
+    { hasOrderHistory: true },
+    { hasReviewHistory: true },
+  ]) {
+    let deleteCalls = 0;
+    const service = createService(
+      createRepository({
+        async findById() {
+          return listing;
+        },
+        async deleteOwnedById() {
+          deleteCalls += 1;
+          return true;
+        },
+      }),
+      history,
+    );
+
+    await assert.rejects(
+      service.delete(listing._id.toHexString(), seller),
+      (error: unknown) =>
+        error instanceof HttpError &&
+        error.statusCode === 409 &&
+        error.message === "Listing cannot be deleted",
+    );
+    assert.equal(deleteCalls, 0);
+  }
+});
+
+test("seller can delete an eligible listing while preserving ownership checks", async () => {
+  const seller = createSession("verified-seller-id", "seller");
+  const listing = makeRecord({ status: "active" });
+  let actualId: ObjectId | undefined;
+  let actualSellerId: string | undefined;
+  const service = createService(
+    createRepository({
+      async findById() {
+        return listing;
+      },
+      async deleteOwnedById(id, sellerId) {
+        actualId = id;
+        actualSellerId = sellerId;
+        return true;
+      },
+    }),
+  );
+
+  await service.delete(listing._id.toHexString(), seller);
+
+  assert.equal(actualId?.toHexString(), listing._id.toHexString());
+  assert.equal(actualSellerId, seller.user.id);
+});
+
+test("concurrent listing deletion and review creation cannot erase history", async () => {
+  const seller = createSession("verified-seller-id", "seller");
+
+  async function compete(
+    historyStartsFirst: boolean,
+  ): Promise<{ deleteResult: "deleted" | number; historyCreated: boolean }> {
+    let listing: ListingRecord | null = makeRecord({ status: "active" });
+    let reviewHistoryExists = false;
+    let transactionTail: Promise<void> = Promise.resolve();
+    let deletionRunnerEnteredResolve: () => void = () => {};
+    const deletionRunnerEntered = new Promise<void>((resolve) => {
+      deletionRunnerEnteredResolve = resolve;
+    });
+
+    async function serialize<T>(operation: () => Promise<T>): Promise<T> {
+      const previous = transactionTail;
+      let release: () => void = () => {};
+      transactionTail = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await previous;
+      try {
+        return await operation();
+      } finally {
+        release();
+      }
+    }
+
+    const repository = createRepository({
+      async findById(id) {
+        return listing?._id.equals(id) ? listing : null;
+      },
+      async deleteOwnedById(id, sellerId) {
+        if (
+          !listing ||
+          !listing._id.equals(id) ||
+          listing.sellerId !== sellerId ||
+          listing.status === "sold" ||
+          listing.orderReservationId !== undefined
+        ) {
+          return false;
+        }
+        listing = null;
+        return true;
+      },
+    });
+    const runDeletionTransaction: ListingDeletionTransactionRunner = (
+      operation,
+    ) => {
+      deletionRunnerEnteredResolve();
+      return serialize(() =>
+        operation({
+          listings: repository,
+          orders: {
+            async hasHistoryForListing() {
+              return false;
+            },
+          },
+          reviews: {
+            async hasHistoryForListing() {
+              return reviewHistoryExists;
+            },
+          },
+        }),
+      );
+    };
+    const service = createService(repository, { runDeletionTransaction });
+    const listingId = listing?._id.toHexString();
+    assert.ok(listingId);
+    const attemptDeletion = () =>
+      service.delete(listingId, seller).then(
+        () => "deleted" as const,
+        (error: unknown) => {
+          if (error instanceof HttpError) return error.statusCode;
+          throw error;
+        },
+      );
+    const createReview = () =>
+      serialize(async () => {
+        if (!listing) return false;
+        reviewHistoryExists = true;
+        listing = { ...listing, reviewCount: 1 };
+        return true;
+      });
+    let deleteResult: "deleted" | number;
+    let historyCreated: boolean;
+
+    if (historyStartsFirst) {
+      const history = createReview();
+      const deletion = attemptDeletion();
+      [historyCreated, deleteResult] = await Promise.all([history, deletion]);
+    } else {
+      const deletion = attemptDeletion();
+      await deletionRunnerEntered;
+      const history = createReview();
+      [deleteResult, historyCreated] = await Promise.all([deletion, history]);
+    }
+
+    return { deleteResult, historyCreated };
+  }
+
+  const reviewWins = await compete(true);
+  assert.equal(reviewWins.historyCreated, true);
+  assert.equal(reviewWins.deleteResult, 409);
+
+  const deletionWins = await compete(false);
+  assert.equal(deletionWins.deleteResult, "deleted");
+  assert.equal(deletionWins.historyCreated, false);
+});
+
+test("seller deletion maps exhausted MongoDB transaction conflicts to HTTP 409", async () => {
+  const seller = createSession("verified-seller-id", "seller");
+  const listing = makeRecord({ status: "active" });
+  const conflict = new MongoServerError({
+    message: "transaction write conflict",
+    code: 112,
+  });
+  const runDeletionTransaction: ListingDeletionTransactionRunner = async () => {
+    throw conflict;
+  };
+  const service = createService(
+    createRepository({
+      async findById() {
+        return listing;
+      },
+    }),
+    { runDeletionTransaction },
+  );
+
+  await assert.rejects(
+    service.delete(listing._id.toHexString(), seller),
+    (error: unknown) =>
+      error instanceof HttpError &&
+      error.statusCode === 409 &&
+      error.message === "Listing cannot be deleted",
+  );
+});
+
 test("duplicate listing slugs return conflict and index failures block writes", async () => {
   const duplicateError = new MongoServerError({
     message: "duplicate slug",
@@ -425,7 +680,7 @@ test("duplicate listing slugs return conflict and index failures block writes", 
     keyPattern: { slug: 1 },
   });
   const seller = createSession("verified-seller-id", "seller");
-  const duplicateService = createListingService(
+  const duplicateService = createService(
     createRepository({
       async create() {
         throw duplicateError;
@@ -441,7 +696,7 @@ test("duplicate listing slugs return conflict and index failures block writes", 
 
   let indexAttempts = 0;
   let createCalls = 0;
-  const indexService = createListingService(
+  const indexService = createService(
     createRepository({
       async ensureIndexes() {
         indexAttempts += 1;
@@ -642,7 +897,7 @@ test("concurrent moderation decisions have exactly one winner", async () => {
 
 test("moderation rejects invalid IDs and forged decision metadata before writes", async () => {
   let reviewCalls = 0;
-  const service = createListingService(
+  const service = createService(
     createRepository({
       async reviewDraftById() {
         reviewCalls += 1;

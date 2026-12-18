@@ -23,9 +23,11 @@ Replace the MongoDB placeholders and set a private Better Auth secret in `.env`,
 npm run dev
 ```
 
-The API listens on `http://127.0.0.1:4000` by default. `GET /api/health` is a liveness endpoint and returns the service status and timestamp. It does not expose database details.
+The development default is `http://127.0.0.1:4000`; production defaults to binding `0.0.0.0` so a hosting platform can reach the server. `GET /api/health` is a liveness endpoint and returns the service status and timestamp. It does not expose database details.
 
 The server connects to MongoDB and verifies the connection with a ping before listening in every environment. It reads `MONGODB_URI` and `MONGODB_DB_NAME` from `.env` (or the process environment) and will not start if either value is missing or the connection fails. Database modules should obtain the shared database via `getDatabase()` from `src/config/database.ts`.
+
+MongoDB connections require TLS in production. The server enables the official driver's `tls` option for production connections without weakening certificate validation; development retains the driver's normal URI-based TLS behavior.
 
 ## Environment variables
 
@@ -33,7 +35,7 @@ The server connects to MongoDB and verifies the connection with a ping before li
 | --- | --- | --- |
 | `NODE_ENV` | `development` | `development`, `test`, or `production` |
 | `PORT` | `4000` | HTTP port (1–65535) |
-| `HOST` | `127.0.0.1` | Interface to bind; use `0.0.0.0` in containers |
+| `HOST` | `127.0.0.1` in development; `0.0.0.0` in production | Interface to bind; an explicit value overrides the environment default |
 | `MONGODB_URI` | — | MongoDB Atlas connection string; required |
 | `MONGODB_DB_NAME` | — | Database name; required |
 | `BETTER_AUTH_URL` | — | Backend base URL used by Better Auth; required |
@@ -169,7 +171,7 @@ The listing module provides typed schemas and a repository for the existing `lis
 
 Public listing queries accept `page` (default `1`, maximum `1,000,000`), `pageSize` (default `20`, maximum `100`), `search` (title/description text search), `categoryId`, `condition`, and `sort` (`newest`, `price-asc`, or `price-desc`). Responses include `items` and pagination metadata (`page`, `pageSize`, `totalItems`, and `totalPages`). Invalid IDs and query values receive a validation error; listings that are not active are not exposed by public reads.
 
-Seller write routes require the verified Better Auth session and `seller` role. The seller ID comes only from `request.auth.user.id`; strict request schemas reject client-supplied `sellerId`, status, and moderation metadata. New listings use the `draft` status and stay private until an admin approves them. Sellers cannot choose status or moderation metadata, or update/delete another seller's listing. Editing a draft keeps it in the queue; editing an active listing resets it to `draft` and clears its previous review metadata so the changed content is reviewed again. Rejected, sold, and archived listings cannot be edited through `PATCH`.
+Seller write routes require the verified Better Auth session and `seller` role. The seller ID comes only from `request.auth.user.id`; strict request schemas reject client-supplied `sellerId`, status, and moderation metadata. New listings use the `draft` status and stay private until an admin approves them. Sellers cannot choose status or moderation metadata, or update/delete another seller's listing. Editing a draft keeps it in the queue; editing an active listing resets it to `draft` and clears its previous review metadata so the changed content is reviewed again. Rejected, sold, and archived listings cannot be edited through `PATCH`. Sellers receive HTTP 409 if they try to delete a sold or reserved listing, or any listing with order or review history; the check and deletion run in a MongoDB transaction.
 
 Admin moderation routes require the verified Better Auth session and `admin` role. The queue contains draft listings only and uses the same safe pagination bounds, ordered newest first. Detail lookup is limited to listings awaiting review. Approval transitions `draft` to `active`; rejection transitions `draft` to `rejected` and requires a trimmed reason of 20–1000 characters. Each decision stores the reviewer ID from `request.auth.user.id` and the review timestamp. Only `draft` listings can transition, so sold, archived, active, rejected, or already-reviewed listings cannot be moderated again. The conditional single-document update makes concurrent decisions atomic: only one can match `status: "draft"`; subsequent decisions receive a conflict. No multi-document transaction is needed.
 
@@ -347,8 +349,12 @@ The workflow requires MongoDB transaction support, such as a replica set or shar
 
 ## Production checks
 
+For a Render web service, use `npm install && npm run build` as the build command and `npm start` as the start command. Render supplies `PORT`; do not hardcode it. Set `HOST=0.0.0.0` in the Render environment (or rely on the production default) so the service is reachable. Explicit `HOST` values override the default.
+
 ```text
 NODE_ENV=production
+HOST=0.0.0.0
+# PORT is supplied by Render; omit a fixed value.
 MONGODB_URI=mongodb+srv://<username>:<password>@<cluster-host>/?retryWrites=true&w=majority
 CORS_ORIGINS=https://your-frontend.example
 ```
