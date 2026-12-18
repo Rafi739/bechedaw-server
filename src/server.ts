@@ -7,6 +7,19 @@ import { env } from "./config/env.js";
 const server: Server = createServer(app);
 let isShuttingDown = false;
 
+function getSafeErrorType(error: unknown): string {
+  if (
+    error instanceof Error &&
+    /^(Mongo[A-Za-z]*Error|Error|TypeError|RangeError|SystemError)$/.test(
+      error.name,
+    )
+  ) {
+    return error.name;
+  }
+
+  return "UnknownError";
+}
+
 function listen(): Promise<void> {
   return new Promise((resolve, reject) => {
     const handleError = (error: Error) => {
@@ -41,25 +54,23 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
         resolve();
       });
     });
-  } catch (error) {
-    console.error("HTTP server shutdown failed.", error);
+  } catch {
+    console.error("HTTP server shutdown failed.");
     process.exitCode = 1;
   }
 
   try {
     await closeDatabase();
-  } catch (error) {
-    console.error("MongoDB shutdown failed.", error);
+  } catch {
+    console.error("MongoDB shutdown failed.");
     process.exitCode = 1;
   }
 }
 
 async function startServer(): Promise<void> {
   try {
-    if (env.MONGODB_URI) {
-      await getDatabase();
-      console.info("MongoDB connection established.");
-    }
+    await getDatabase();
+    console.info("MongoDB connection established.");
 
     await listen();
     console.info(`Bechedaw API listening at http://${env.HOST}:${env.PORT}`);
@@ -71,12 +82,14 @@ async function startServer(): Promise<void> {
       void shutdown("SIGTERM");
     });
   } catch (error) {
-    console.error("Server startup failed.", error);
+    console.error(
+      `Server startup failed (${getSafeErrorType(error)}). Check MongoDB Atlas connectivity, credentials, IP access list, and server settings.`,
+    );
 
     try {
       await closeDatabase();
-    } catch (closeError) {
-      console.error("MongoDB cleanup after startup failure failed.", closeError);
+    } catch {
+      console.error("MongoDB cleanup after startup failure failed.");
     }
 
     process.exitCode = 1;
