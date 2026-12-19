@@ -17,6 +17,7 @@ import type {
   ListingRepositoryCreateInput,
   ListingSellerUpdateInput,
   ListingSortOrder,
+  ListingSellerListQueryInput,
   ListingUpdateInput,
 } from "./listing.validation.js";
 
@@ -66,6 +67,10 @@ export interface ListingRepository {
   findBySlug(slug: string): Promise<ListingRecord | null>;
   findPublicById(id: ObjectId): Promise<ListingRecord | null>;
   listPublic(input: ListingListQueryInput): Promise<ListingPage>;
+  listBySeller(
+    sellerId: string,
+    input: ListingSellerListQueryInput,
+  ): Promise<ListingPage>;
   findModerationById(id: ObjectId): Promise<ListingRecord | null>;
   listModerationQueue(
     input: ListingModerationQueueQueryInput,
@@ -214,6 +219,36 @@ export function createListingRepository(
             limit: input.pageSize,
           })
           .toArray(),
+        collection.countDocuments(filter),
+      ]);
+
+      return {
+        items,
+        page: input.page,
+        pageSize: input.pageSize,
+        totalItems,
+        totalPages: Math.ceil(totalItems / input.pageSize),
+      };
+    },
+
+    async listBySeller(
+      sellerId: string,
+      input: ListingSellerListQueryInput,
+    ): Promise<ListingPage> {
+      const filter: Filter<Listing> = {
+        sellerId,
+        ...(input.status ? { status: input.status } : {}),
+        ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+        ...(input.condition ? { condition: input.condition } : {}),
+        ...(input.search ? { $text: { $search: input.search } } : {}),
+      };
+      const skip = (input.page - 1) * input.pageSize;
+      const [items, totalItems] = await Promise.all([
+        collection.find(filter, {
+          sort: listingSorts[input.sort],
+          skip,
+          limit: input.pageSize,
+        }).toArray(),
         collection.countDocuments(filter),
       ]);
 

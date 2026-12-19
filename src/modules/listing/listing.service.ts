@@ -32,12 +32,17 @@ import {
   listingRejectionInputSchema,
   listingSellerCreateSchema,
   listingSellerUpdateSchema,
+  listingSellerListQuerySchema,
   type ListingRepositoryCreateInput,
 } from "./listing.validation.js";
 import type { ListingModerationUpdate } from "./listing.repository.js";
 
 export interface ListingService {
   listPublic(input: unknown): Promise<ListingPage>;
+  listMine(
+    input: unknown,
+    seller: AuthSession | null | undefined,
+  ): Promise<ListingPage>;
   getPublicById(id: unknown): Promise<ListingRecord>;
   listModerationQueue(
     input: unknown,
@@ -211,6 +216,23 @@ export function createListingService(
 
       await ensureIndexesInitialized();
       return repository.listPublic(parsed.data);
+    },
+
+    async listMine(input, seller) {
+      assertSeller(seller);
+
+      const parsed = listingSellerListQuerySchema.safeParse(input);
+      if (!parsed.success) {
+        throw new HttpError(400, "Invalid seller listing query");
+      }
+
+      const sellerId = listingSellerIdSchema.safeParse(seller.user.id);
+      if (!sellerId.success) {
+        throw new HttpError(401, "Authentication required");
+      }
+
+      await ensureIndexesInitialized();
+      return repository.listBySeller(sellerId.data, parsed.data);
     },
 
     async getPublicById(id) {

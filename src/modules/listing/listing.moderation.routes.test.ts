@@ -70,6 +70,15 @@ function makeService(
         totalPages: 0,
       };
     },
+    async listMine() {
+      return {
+        items: [],
+        page: 1,
+        pageSize: 20,
+        totalItems: 0,
+        totalPages: 0,
+      };
+    },
     async getPublicById() {
       return listing;
     },

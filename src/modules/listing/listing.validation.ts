@@ -109,6 +109,11 @@ export const listingListQuerySchema = z.strictObject({
   sort: z.enum(LISTING_SORT_ORDERS).default("newest"),
 });
 
+export const listingSellerListQuerySchema =
+  listingListQuerySchema.extend({
+    status: statusSchema.optional(),
+  });
+
 export const listingModerationQueueQuerySchema =
   listingListQuerySchema.pick({
     page: true,
@@ -141,6 +146,9 @@ export type ListingSellerUpdateInput = z.output<
 >;
 export type ListingSortOrder = (typeof LISTING_SORT_ORDERS)[number];
 export type ListingListQueryInput = z.output<typeof listingListQuerySchema>;
+export type ListingSellerListQueryInput = z.output<
+  typeof listingSellerListQuerySchema
+>;
 export type ListingModerationQueueQueryInput = z.output<
   typeof listingModerationQueueQuerySchema
 >;

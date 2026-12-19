@@ -237,6 +237,21 @@ function createHarness(initialListing = makeListing()) {
         totalPages: Math.ceil(items.length / input.pageSize),
       };
     },
+    async listBySeller(sellerId, input) {
+      const visible =
+        listing.sellerId === sellerId &&
+        (!input.status || listing.status === input.status);
+      const items = visible ? [listing] : [];
+      const skip = (input.page - 1) * input.pageSize;
+
+      return {
+        items: items.slice(skip, skip + input.pageSize),
+        page: input.page,
+        pageSize: input.pageSize,
+        totalItems: items.length,
+        totalPages: Math.ceil(items.length / input.pageSize),
+      };
+    },
     async findModerationById() {
       return null;
     },

@@ -85,6 +85,15 @@ function makeService(
         totalPages: 1,
       };
     },
+    async listMine() {
+      return {
+        items: [listing],
+        page: 1,
+        pageSize: 20,
+        totalItems: 1,
+        totalPages: 1,
+      };
+    },
     async getPublicById() {
       return listing;
     },
@@ -337,4 +346,71 @@ test("public detail route delegates lookup to the visibility-checked service", a
   });
 
   assert.equal(requestedId, listing._id.toHexString());
+});
+
+
+test("seller listings route requires seller authentication and returns own listings", async () => {
+  const seller = createSession("verified-seller-id", "seller");
+  let receivedSeller: AuthSession | null | undefined;
+  let receivedQuery: unknown;
+
+  const service = makeService({
+    async listMine(query, session) {
+      receivedQuery = query;
+      receivedSeller = session;
+      return {
+        items: [makeListing()],
+        page: 2,
+        pageSize: 5,
+        totalItems: 6,
+        totalPages: 2,
+      };
+    },
+  });
+
+  await withListingServer(null, service, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/listings/mine`);
+    assert.equal(response.status, 401);
+  });
+
+  await withListingServer(
+    createSession("buyer-user-id", "buyer"),
+    service,
+    async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/listings/mine`);
+      assert.equal(response.status, 403);
+    },
+  );
+
+  await withListingServer(seller, service, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}/api/listings/mine?page=2&pageSize=5&status=draft`,
+    );
+
+    assert.equal(response.status, 200);
+    const body = await response.json() as {
+      items: unknown[];
+      pagination: {
+        page: number;
+        pageSize: number;
+        totalItems: number;
+        totalPages: number;
+      };
+    };
+
+    assert.equal(body.items.length, 1);
+    assert.deepEqual(body.pagination, {
+      page: 2,
+      pageSize: 5,
+      totalItems: 6,
+      totalPages: 2,
+    });
+  });
+
+  assert.equal(receivedSeller?.user.id, seller.user.id);
+  assert.deepEqual({ ...receivedQuery as Record<string, unknown> }, {
+    page: "2",
+    pageSize: "5",
+    status: "draft",
+  });
 });

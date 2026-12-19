@@ -14,6 +14,12 @@ export function createListingRouter(
   const controller = createListingController(getService);
 
   router.get("/", controller.listPublic);
+  router.get(
+    "/mine",
+    authenticate,
+    requireRole("seller"),
+    controller.listMine,
+  );
   router.get("/:id", controller.getPublicById);
   router.post("/", authenticate, requireRole("seller"), controller.create);
   router.patch(

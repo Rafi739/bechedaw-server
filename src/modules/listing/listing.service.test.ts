@@ -95,6 +95,15 @@ function createRepository(
         totalPages: 0,
       };
     },
+    async listBySeller(_sellerId, input) {
+      return {
+        items: [],
+        page: input.page,
+        pageSize: input.pageSize,
+        totalItems: 0,
+        totalPages: 0,
+      };
+    },
     async listModerationQueue(input) {
       return {
         items: [],

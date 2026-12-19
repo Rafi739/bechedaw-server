@@ -29,6 +29,18 @@ export function createListingController(
       }
     }) satisfies RequestHandler,
 
+    listMine: (async (request, response, next) => {
+      try {
+        const page = await (await getService()).listMine(
+          request.query,
+          request.auth,
+        );
+        response.json(listingPageResponse(page));
+      } catch (error) {
+        next(error);
+      }
+    }) satisfies RequestHandler,
+
     getPublicById: (async (request, response, next) => {
       try {
         const listing = await (await getService()).getPublicById(
