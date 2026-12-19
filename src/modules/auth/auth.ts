@@ -1,4 +1,4 @@
-import { betterAuth } from "better-auth";
+﻿import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { jwt } from "better-auth/plugins/jwt";
 import { z } from "zod";
@@ -12,6 +12,9 @@ function initializeAuth() {
       appName: "Bechedaw.com",
       baseURL: env.BETTER_AUTH_URL,
       secret: env.BETTER_AUTH_SECRET,
+      emailAndPassword: {
+        enabled: true,
+      },
       trustedOrigins: env.CORS_ORIGINS,
       database: mongodbAdapter(database),
       advanced: {
@@ -49,3 +52,4 @@ export function getAuth(): Promise<AuthInstance> {
 
   return authPromise;
 }
+
