@@ -1,4 +1,4 @@
-import type { RequestHandler } from "express";
+﻿import type { RequestHandler } from "express";
 import type { ListingPage } from "./listing.repository.js";
 import type { ListingService } from "./listing.service.js";
 
@@ -45,6 +45,18 @@ export function createListingController(
       try {
         const listing = await (await getService()).getPublicById(
           request.params.id,
+        );
+        response.json({ item: listing });
+      } catch (error) {
+        next(error);
+      }
+    }) satisfies RequestHandler,
+
+    getMineById: (async (request, response, next) => {
+      try {
+        const listing = await (await getService()).getMineById(
+          request.params.id,
+          request.auth,
         );
         response.json({ item: listing });
       } catch (error) {

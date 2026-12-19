@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { MongoServerError, ObjectId } from "mongodb";
 import { test } from "node:test";
 import { HttpError } from "../../utils/http-error.js";
@@ -81,6 +81,9 @@ function createRepository(
       return null;
     },
     async findPublicById() {
+      return null;
+    },
+    async findOwnedById() {
       return null;
     },
     async findModerationById() {
@@ -950,4 +953,82 @@ test("moderation rejects invalid IDs and forged decision metadata before writes"
   );
 
   assert.equal(reviewCalls, 0);
+});
+
+
+for (const status of ["draft", "active"] as const) {
+  test(`seller can retrieve their own ${status} listing`, async () => {
+    const listing = makeRecord({ status });
+    let queriedId: ObjectId | undefined;
+    let queriedSellerId: string | undefined;
+
+    const repository = createRepository({
+      async findOwnedById(id, sellerId) {
+        queriedId = id;
+        queriedSellerId = sellerId;
+        return listing;
+      },
+    });
+
+    const service = createService(repository);
+    const seller = createSession("verified-seller-id", "seller");
+
+    const result = await service.getMineById(
+      listing._id.toHexString(),
+      seller,
+    );
+
+    assert.equal(result, listing);
+    assert.ok(queriedId?.equals(listing._id));
+    assert.equal(queriedSellerId, seller.user.id);
+  });
+}
+
+test("seller cannot retrieve another seller's or non-editable listing", async () => {
+  const repository = createRepository({
+    async findOwnedById() {
+      return null;
+    },
+  });
+
+  const service = createService(repository);
+  const seller = createSession("verified-seller-id", "seller");
+
+  await assert.rejects(
+    service.getMineById(new ObjectId().toHexString(), seller),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 404,
+  );
+});
+
+test("getMineById rejects unauthenticated users", async () => {
+  const service = createService(createRepository());
+
+  await assert.rejects(
+    service.getMineById(new ObjectId().toHexString(), null),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 401,
+  );
+});
+
+test("getMineById rejects users without the seller role", async () => {
+  const service = createService(createRepository());
+  const buyer = createSession("verified-buyer-id", "buyer");
+
+  await assert.rejects(
+    service.getMineById(new ObjectId().toHexString(), buyer),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 403,
+  );
+});
+
+test("getMineById rejects invalid listing IDs", async () => {
+  const service = createService(createRepository());
+  const seller = createSession("verified-seller-id", "seller");
+
+  await assert.rejects(
+    service.getMineById("invalid-id", seller),
+    (error: unknown) =>
+      error instanceof HttpError && error.statusCode === 400,
+  );
 });

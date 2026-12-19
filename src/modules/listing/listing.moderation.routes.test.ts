@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import express from "express";
@@ -82,6 +82,9 @@ function makeService(
     async getPublicById() {
       return listing;
     },
+    async getMineById() {
+      return undefined as never;
+    },
     async listModerationQueue() {
       return {
         items: [listing],
@@ -156,6 +159,9 @@ test("guests, buyers, and sellers cannot use any moderation endpoint", async () 
   const id = new ObjectId().toHexString();
   let serviceCalls = 0;
   const service = makeService({
+    async getMineById() {
+      return undefined as never;
+    },
     async listModerationQueue() {
       serviceCalls += 1;
       return {

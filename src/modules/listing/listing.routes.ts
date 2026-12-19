@@ -1,4 +1,4 @@
-import { Router, type RequestHandler } from "express";
+﻿import { Router, type RequestHandler } from "express";
 import { requireAuth, requireRole } from "../auth/auth.middleware.js";
 import { getListingService } from "./listing.service.js";
 import {
@@ -19,6 +19,12 @@ export function createListingRouter(
     authenticate,
     requireRole("seller"),
     controller.listMine,
+  );
+  router.get(
+    "/mine/:id",
+    authenticate,
+    requireRole("seller"),
+    controller.getMineById,
   );
   router.get("/:id", controller.getPublicById);
   router.post("/", authenticate, requireRole("seller"), controller.create);

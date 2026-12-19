@@ -97,6 +97,9 @@ function makeService(
     async getPublicById() {
       return listing;
     },
+    async getMineById() {
+      return listing;
+    },
     async listModerationQueue() {
       return {
         items: [],
@@ -191,6 +194,7 @@ test("public listing route returns results with consistent pagination metadata",
     assert.equal(response.status, 200);
     const expectedItem: unknown = JSON.parse(JSON.stringify(listing));
     const actualBody: unknown = await response.json();
+
     assert.deepEqual(actualBody, {
       items: [expectedItem],
       pagination: {
@@ -342,6 +346,7 @@ test("public detail route delegates lookup to the visibility-checked service", a
     assert.equal(response.status, 200);
     const expectedItem: unknown = JSON.parse(JSON.stringify(listing));
     const actualBody: unknown = await response.json();
+
     assert.deepEqual(actualBody, { item: expectedItem });
   });
 
@@ -413,4 +418,55 @@ test("seller listings route requires seller authentication and returns own listi
     pageSize: "5",
     status: "draft",
   });
+});
+
+test("seller detail route requires seller authentication and returns own editable listing", async () => {
+  const listing = makeListing();
+  const seller = createSession("verified-seller-id", "seller");
+  let receivedId: unknown;
+  let receivedSeller: AuthSession | null | undefined;
+
+  const service = makeService({
+    async getMineById(id, session) {
+      receivedId = id;
+      receivedSeller = session;
+      return listing;
+    },
+  });
+
+  const listingId = listing._id.toHexString();
+
+  await withListingServer(null, service, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}/api/listings/mine/${listingId}`,
+    );
+    assert.equal(response.status, 401);
+  });
+
+  await withListingServer(
+    createSession("buyer-user-id", "buyer"),
+    service,
+    async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/api/listings/mine/${listingId}`,
+      );
+      assert.equal(response.status, 403);
+    },
+  );
+
+  await withListingServer(seller, service, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}/api/listings/mine/${listingId}`,
+    );
+
+    assert.equal(response.status, 200);
+
+    const expectedItem: unknown = JSON.parse(JSON.stringify(listing));
+    const actualBody: unknown = await response.json();
+
+    assert.deepEqual(actualBody, { item: expectedItem });
+  });
+
+  assert.equal(receivedId, listingId);
+  assert.equal(receivedSeller?.user.id, seller.user.id);
 });

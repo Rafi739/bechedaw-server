@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   ClientSession,
   CreateIndexesOptions,
   Document,
@@ -66,6 +66,10 @@ export interface ListingRepository {
   findById(id: ObjectId): Promise<ListingRecord | null>;
   findBySlug(slug: string): Promise<ListingRecord | null>;
   findPublicById(id: ObjectId): Promise<ListingRecord | null>;
+  findOwnedById(
+    id: ObjectId,
+    sellerId: string,
+  ): Promise<ListingRecord | null>;
   listPublic(input: ListingListQueryInput): Promise<ListingPage>;
   listBySeller(
     sellerId: string,
@@ -192,6 +196,21 @@ export function createListingRepository(
         {
           _id: id,
           status: "active",
+          orderReservationId: { $exists: false },
+        },
+        sessionOptions,
+      );
+    },
+
+    findOwnedById(
+      id: ObjectId,
+      sellerId: string,
+    ): Promise<ListingRecord | null> {
+      return collection.findOne(
+        {
+          _id: id,
+          sellerId,
+          status: { $in: ["draft", "active"] },
           orderReservationId: { $exists: false },
         },
         sessionOptions,

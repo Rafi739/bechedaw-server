@@ -1,4 +1,4 @@
-import {
+﻿import {
   MongoServerError,
   type Db,
   type MongoClient,
@@ -44,6 +44,10 @@ export interface ListingService {
     seller: AuthSession | null | undefined,
   ): Promise<ListingPage>;
   getPublicById(id: unknown): Promise<ListingRecord>;
+  getMineById(
+    id: unknown,
+    seller: AuthSession | null | undefined,
+  ): Promise<ListingRecord>;
   listModerationQueue(
     input: unknown,
     admin: AuthSession | null | undefined,
@@ -239,6 +243,30 @@ export function createListingService(
       const listingId = parseListingId(id);
       await ensureIndexesInitialized();
       const listing = await repository.findPublicById(listingId);
+      if (!listing) {
+        throw new HttpError(404, "Listing not found");
+      }
+
+      return listing;
+    },
+
+    async getMineById(id, seller) {
+      assertSeller(seller);
+
+      const listingId = parseListingId(id);
+      const sellerId = listingSellerIdSchema.safeParse(seller.user.id);
+
+      if (!sellerId.success) {
+        throw new HttpError(401, "Authentication required");
+      }
+
+      await ensureIndexesInitialized();
+
+      const listing = await repository.findOwnedById(
+        listingId,
+        sellerId.data,
+      );
+
       if (!listing) {
         throw new HttpError(404, "Listing not found");
       }

@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { ObjectId } from "mongodb";
 import { test } from "node:test";
 import { HttpError } from "../../utils/http-error.js";
@@ -221,6 +221,9 @@ function createHarness(initialListing = makeListing()) {
         listing.orderReservationId === undefined
         ? listing
         : null;
+    },
+    async findOwnedById() {
+      return null;
     },
     async listPublic(input) {
       const visible =
