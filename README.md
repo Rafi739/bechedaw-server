@@ -360,3 +360,49 @@ CORS_ORIGINS=https://your-frontend.example
 ```
 
 Set production secrets and real origins in the deployment environment. The example origin above is illustrative only and is not a configured production domain.
+
+## Deployment and Frontend Integration
+
+### Live Deployment
+
+- **Frontend:** https://bechedaw-client-six.vercel.app/
+- **Backend:** https://bechedaw-server.onrender.com
+- **Health Check:** https://bechedaw-server.onrender.com/api/health
+
+### Frontend Integration
+
+The Next.js frontend communicates with the Express backend.
+
+Configure the frontend environment variable:
+
+```env
+NEXT_PUBLIC_API_URL=https://bechedaw-server.onrender.com
+```
+
+The frontend uses this API origin for marketplace data and backend integration. Authentication requests are routed through the frontend `/api/auth` rewrite.
+
+### Deployment Configuration
+
+The backend is deployed on Render.
+
+Build command:
+
+```bash
+npm install --include=dev && npm run build
+```
+
+Start command:
+
+```bash
+npm start
+```
+
+Configure production environment variables in the Render dashboard. Never commit `.env` files, passwords, API keys, database credentials or authentication secrets.
+
+### Production Verification Notes
+
+- Check `/api/health` to verify backend availability.
+- Verify frontend and backend environment configuration after deployment.
+- Test authentication and protected routes in the deployed environment.
+- Payment integration must be tested with valid SSLCommerz credentials and verified callbacks before claiming live payment support.
+- Database transaction-dependent workflows should be verified against the production MongoDB deployment.
